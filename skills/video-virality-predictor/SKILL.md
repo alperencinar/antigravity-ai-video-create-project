@@ -1,10 +1,10 @@
 ---
 name: video-virality-predictor
-version: 2.6.0
+version: 2.7.0
 description: |
   Analyze, score, and predict the virality, hook retention, and audience drop-off points of short-form videos (TikTok, Instagram Reels, YouTube Shorts) or draft video scripts.
   Use when: "analyze video virality", "score my video", "predict retention drop-off", "evaluate hook", "why is my video not going viral", "check pacing and cuts", "audit video before posting", "viral video review", "check TikTok/Reels retention", "infinite loop analysis", or "run virality predictor".
-  Integrates EBU R128 (-14 LUFS) loudness normalization, Farneback optical flow motion energy, static retention sink detection, 9:16 platform safe-zone occlusion checks, Multi-Modal Infinite Loop Engine (Optical SSIM + CTA-masked core + Acoustic tail ramp), and ByteDance duration-debiased retention prediction (APV > 100% loop bonus).
+  Integrates EBU R128 (-14 LUFS) loudness normalization, Farneback optical flow motion energy, static retention sink detection, 9:16 platform safe-zone occlusion checks, Multi-Modal Infinite Loop Engine (Optical SSIM + CTA-masked core + Acoustic tail ramp), 38-Point Semantic Retention + First-2s Zero-Jargon & Desire-CTA Copy Guard, and ByteDance duration-debiased retention prediction (APV > 100% loop bonus).
 argument-hint: "[video-file-path or script-text] [--output-dir <path>]"
 allowed-tools: Bash
 ---

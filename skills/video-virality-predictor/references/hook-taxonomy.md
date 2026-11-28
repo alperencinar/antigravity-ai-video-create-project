@@ -72,6 +72,12 @@ Ventral dikkat ağını uyararak kullanıcının kaydırma refleksini ilk 800ms'
 * **Sentaks Örneği:** *"Bana sağlıklı beslenmenin / yazılım öğrenmenin çok pahalı olduğunu sakın söylemeyin."* / *"Don't tell me building apps is too hard."*
 * **Algoritmik Rol:** İzleyicinin zihnindeki kaçış kapısını ilk saniyede kapatır; meydan okumayı kabul etmesini sağlar.
 
+#### 10B. Sıfır Jargon Maliyet & Sürtünme Bariyeri Kaldırıcı Kanca (Zero-Jargon Barrier Removal Hook)
+* **Psikolojik Tetikleyici:** Kayıptan kaçınma (ekstra masraf korkusu) + efor bariyerinin kalkması (`kamera açmadan`) + anında somut sonuç vaadi.
+* **Sentaks Örneği:** *"Tek kuruş ekstra para harcamadan, kamera açmadan kendi viral Reels sistemini kurabilirsin; tüm kodları bugün bedava yayınladım!"*
+* **İlk 2 Saniye Jargon Yasağı:** İlk ~8 kelimede `/komut`, `API`, `CLI`, `SDK`, `JSON`, repo adı gibi geliştirici jargonu **ASLA** kullanılmaz. Teknik mekanizma Part 2–4'e bırakılır; temel bir abonelik (ör. Gemini Pro) sonradan anılacaksa *"sıfır TL"* yerine **`"ekstra para harcamadan"`** denilerek yorum itirazları baştan kesilir.
+* **DM Anahtar Kelime Kuralı (Arzu > Mekanizma):** Yorum tetikleyicisi daima izleyicinin istediği sonucu anlatan kısa **Arzu Kelimesi** olur (**`REELS`**, `SİSTEM`, `FORMÜL`), asla araç/mekanizma kelimesi (`REPO`, `FLOW`, `CLI`) değil.
+
 ### 11. Reveal a Number ("Only 3% did this.")
 * **Psikolojik Tetikleyici:** Sayısal spesifiklik ve elitist FOMO.
 * **Sentaks Örneği:** *"Geliştiricilerin yalnızca %3'ü bu gizli ayarı biliyor."* / *"Only 3% get this right."*

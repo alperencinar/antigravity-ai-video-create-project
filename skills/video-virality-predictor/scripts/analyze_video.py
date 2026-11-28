@@ -518,19 +518,59 @@ RETENTION_PATTERNS = {
     27: {"name": "Bring In Another Person", "category": "Cinematic", "pattern": r"(?:ikinci\s+kişi|konuk|another\s+person|guest|second\s+voice)"},
     28: {"name": "Pause Before the Payoff", "category": "Payoff & Loop", "pattern": r"(?:\.\.\.|--|bekle\.\.\.|pause|anticipation)"},
     29: {"name": "Call Back to the Hook", "category": "Payoff & Loop", "pattern": r"(?:hatırladın\s+mı|başta\s+dediğim|remember\s+what\s+i\s+said|as\s+i\s+said)"},
-    30: {"name": "Open Another Question", "category": "Payoff & Loop", "pattern": r"(?:peki\s+.*mı|soru\s+şu|neden\s+mi|çünkü|leaves\s+one\s+question|what\s+about)"},
-    # Advanced Extensions (Video 1 & 2 Blueprint)
+    30: {"name": "Open Another Question", "category": "Payoff & Loop", "pattern": r"(?:peki\s+.*mı|soru\s+şu|neden\s+mi|çünkü|böylece|bu\s+sayede|işte\s+bu\s+yüzden|leaves\s+one\s+question|what\s+about)"},
+    # Advanced Extensions (Video 1, 2, 19 & 20 Blueprint)
     31: {"name": "Time-Compression Authority Hook", "category": "Initial Hook", "pattern": r"(?:(?:\d+|on)\s*(?:yıl|yılımı|yıllık|sene|year).*?(?:\d+|bir)\s*(?:dakika|saniye|min|sec)|öğrenmem.*öğreteceğim|took\s+me.*teach\s+it)"},
     32: {"name": "Excuse-Busting Negative Hook", "category": "Initial Hook", "pattern": r"(?:bana\s+.*demeyin|sakın\s+.*demeyin|don'?t\s+tell\s+me)"},
     33: {"name": "Generational Knowledge Gap Hook", "category": "Initial Hook", "pattern": r"(?:babanın|ailenin|okulun\s+öğretmediği|supposed\s+to\s+teach\s+you)"},
     34: {"name": "Controversial Myth-Buster", "category": "Initial Hook", "pattern": r"(?:\bkills?\s+your\s+gains?\b|öldürür|yok\s+eder|mahveder|yanlış\s+biliyorsunuz)"},
     35: {"name": "Cascading Open Loop 1 (Pre-Drop)", "category": "Cascading Loop", "pattern": r"(?:bir\s+şey\s+daha\s+var|one\s+more\s+thing|bitmedi\s+ama)"},
     36: {"name": "Cascading Open Loop 2 (Mess-Up Trap)", "category": "Cascading Loop", "pattern": r"(?:çoğu\s*(?:insanın|kişinin)\s*çuvalladığı|hata\s*yaptığı|en\s*büyük\s*tuzak|where\s*(?:most\s*people)?\s*mess\s*up)"},
-    37: {"name": "DM Automation Keyword Funnel", "category": "Social Proof", "pattern": r"(?:yorum\s*(?:yap|yaz)|comment\s*['\"].*?['\"]|dm\s*gönder|dm'den\s*atayım)"}
+    37: {"name": "DM Automation Keyword Funnel", "category": "Social Proof", "pattern": r"(?:yorum(?:a|lara)?\s*(?:['\"]?\S+['\"]?\s*)?(?:yap|yaz)|comment\s*['\"].*?['\"]|dm\s*gönder|dm'den\s*atayım)"},
+    38: {"name": "Zero-Jargon Barrier Removal Hook", "category": "Initial Hook", "pattern": r"(?:tek\s+kuruş|ekstra\s+para\s+harcamadan|kamera\s+açmadan|bedava\s+yayınladım|without\s+spending|zero\s+extra\s+cost|no\s+camera)"}
 }
 
+FIRST_2S_JARGON_RE = re.compile(
+    r"(?:(?:^|\s)/[a-z0-9][a-z0-9_-]{2,}|\b(?:api|cli|sdk|json|yaml|mcp|ffmpeg|repo|repoyu|github|script|terminal)\b|https?://\S+)",
+    re.IGNORECASE,
+)
+MECHANISM_CTA_KEYWORDS = {"REPO", "FLOW", "CLI", "API", "JSON", "GIT", "SDK", "SCRIPT", "MCP", "CODE", "GITHUB"}
+
+
+def audit_hook_copy_quality(script_or_text):
+    """Checks the opening ~2s (first 8 words) for mass-audience jargon leaks and mechanism-word CTAs."""
+    if not script_or_text or not script_or_text.strip():
+        return {"status": "NOT_PROVIDED", "first_2s_clean": True, "first_2s_jargon_hits": [], "mechanism_cta_warning": None, "warnings": []}
+
+    cleaned = re.sub(r"(?:^|\n)\s*Part\s*\d+[^\n:]*:\s*", " ", script_or_text, flags=re.IGNORECASE).strip()
+    opening_window = " ".join(re.findall(r"\S+", cleaned)[:8])
+    jargon_hits = [m.group(0).strip() for m in FIRST_2S_JARGON_RE.finditer(opening_window)]
+
+    warnings = []
+    if jargon_hits:
+        warnings.append(
+            f"First-2s jargon detected ({', '.join(jargon_hits)}) — remove slash-commands/dev acronyms from opening 8 words to avoid losing non-tech viewers and Frame-0 pronunciation glitches."
+        )
+
+    cta_match = re.search(r"(?:yoruma|yorumlara|comment)\s+['\"]?([A-Za-zÇĞİÖŞÜçğıöşü0-9_-]{2,15})['\"]?", script_or_text, flags=re.IGNORECASE)
+    mechanism_cta_warning = None
+    if cta_match and cta_match.group(1).upper() in MECHANISM_CTA_KEYWORDS:
+        kw = cta_match.group(1).upper()
+        mechanism_cta_warning = f"CTA keyword '{kw}' is a tool/mechanism word; prefer a Desire-Word (e.g. REELS, SİSTEM, FORMÜL)."
+        warnings.append(mechanism_cta_warning)
+
+    return {
+        "status": "ANALYZED",
+        "first_2s_window": opening_window,
+        "first_2s_clean": len(jargon_hits) == 0,
+        "first_2s_jargon_hits": jargon_hits,
+        "mechanism_cta_warning": mechanism_cta_warning,
+        "warnings": warnings,
+    }
+
+
 def audit_semantic_retention_cues(script_or_text):
-    """Audits script/text against the 30 Short-Form Retention & Pattern Interrupt cues, including Cascading Loops."""
+    """Audits script/text against the 38 Short-Form Retention & Pattern Interrupt cues, including Cascading Loops and First-2s Jargon Guard."""
     if not script_or_text or not script_or_text.strip():
         return {
             "status": "NOT_PROVIDED",
@@ -540,7 +580,8 @@ def audit_semantic_retention_cues(script_or_text):
             "has_initial_hook": False,
             "has_mid_open_loop": False,
             "has_loop_bridge": False,
-            "has_cascading_loops": False
+            "has_cascading_loops": False,
+            "hook_copy_quality": audit_hook_copy_quality("")
         }
     
     text = script_or_text.lower()
@@ -572,6 +613,7 @@ def audit_semantic_retention_cues(script_or_text):
                 has_cascading_2 = True
 
     has_cascading_loops = has_cascading_1 and has_cascading_2
+    hook_copy_quality = audit_hook_copy_quality(script_or_text)
 
     base = 40
     if has_initial:
@@ -582,7 +624,9 @@ def audit_semantic_retention_cues(script_or_text):
         base += 15
     if has_cascading_loops:
         base += 10
-    retention_score = min(100, base + len(detected) * 2)
+    if not hook_copy_quality["first_2s_clean"]:
+        base -= 10
+    retention_score = max(20, min(100, base + len(detected) * 2))
 
     return {
         "status": "ANALYZED",
@@ -592,7 +636,8 @@ def audit_semantic_retention_cues(script_or_text):
         "has_initial_hook": has_initial,
         "has_mid_open_loop": has_mid,
         "has_loop_bridge": has_loop,
-        "has_cascading_loops": has_cascading_loops
+        "has_cascading_loops": has_cascading_loops,
+        "hook_copy_quality": hook_copy_quality
     }
 
 def compute_advanced_virality_score(meta, loudness, silence, cuts, motion, loop, safe_zone, retention=None):
@@ -856,6 +901,8 @@ def main():
             print(f"   - Detected Cues ({retention['detected_count']}): {cues_summary}")
             if retention.get('has_cascading_loops'):
                 print(f"   - ⚡ Cascading Value-Loop Architecture: VERIFIED (+10% APV bonus)")
+            for hw in retention.get("hook_copy_quality", {}).get("warnings", []):
+                print(f"   - ⚠️  Hook Copy Guard: {hw}")
         else:
             print(f"   - Detected Cues: None provided (use --script to audit verbal hooks)")
 

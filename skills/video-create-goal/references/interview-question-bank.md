@@ -42,7 +42,7 @@ Bu soru bankası, `/video-create-goal` skilinin kullanıcıyı teknik detaylarla
 
 Kullanıcıdan yalnızca şu 4 kısa bilgiyi iste:
 1. **Marka / Kanal adı ve anlatacağın temel konu (1 cümle):**
-2. **Dil, hedef süre ve ana CTA:** *(Örn. Türkçe · 30 saniye / 4 parça · "Yoruma FLOW yaz ve takibe al")*
+2. **Dil, hedef süre ve ana CTA:** *(Örn. Türkçe · 30 saniye / 4 parça · "Yoruma REELS yaz ve takibe al" — teknik mekanizma kelimesi yerine arzu kelimesi seç)*
 3. **Tercih ettiğin marka vurgu rengi & arka plan müziği:** *(Örn. Zümrüt yeşili `#10B981`, hafif arka plan müziği açık / kapalı)*
 4. **Elindeki hazır dosyalar:** *(Kendi oda/stüdyo fotoğrafın, beğendiğin referans viral video veya linki, uygulama ekran kaydı vb. — yoksa söylemen yeterli)*
 

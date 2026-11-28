@@ -1,6 +1,6 @@
 ---
 name: ai-video-prompt-generator
-version: 2.8.0
+version: 2.9.0
 description: |
   Universal AI video prompt generator, continuity storyboard designer, and rhetorical pivot script architect for Google Flow (Omni 1.2 Flash / Veo 3.1 - Lite), Higgsfield AI (Seedance / Kling / Speak), and Sora.
   Generates production-ready 2-part to 4-part (8-10 seconds per clip) video prompts AND structured `prompts.json` manifests (with optional `--blueprint` DNA inheritance from `/video-analyze`), rhetorical pivot questions ("Peki çözüm ne?"), conversational 150 WPM pacing (18-24 words per clip), 00:00 Zero Dead Air directives, and seamless infinite loops for ANY niche.
@@ -62,7 +62,10 @@ Kısa videolarda **Ortalama İzlenme Yüzdesini (APV) %115 - %145** bandına ç�
              └───────────────── Algoritmik Döngü (APV > %115) ────────────────┘
 ```
 
-1. **Sentaktik / Lirik Ulama (Linguistic Loop Bridge):** Son cümle başa dönecek bir soru, ikilem veya neden bağlacıyla (`"Çünkü işte bu yüzden--"`) biter.
+1. **Sentaktik / Lirik Ulama (Linguistic Loop Bridge):** Son cümle, Part 1 açılış yapısına dilbilgisel olarak tam oturan bir bağlaçla biter:
+   - Part 1 **fayda / sonuç** ile açılıyorsa (*"Tek kuruş ekstra para harcamadan kendi sistemini kurabilirsin..."*) → **`"Böylece--"`** veya **`"Bu sayede--"`** kullan.
+   - Part 1 **iddia / uyarı / mit yıkımı** ile açılıyorsa → **`"Çünkü--"`** veya **`"İşte bu yüzden--"`** kullan.
+   - Kapanış cümlesi + Part 1 ilk cümlesi mutlaka tek bir cümle gibi sesli okunarak doğrulanır.
 2. **Optik Duruş Sıfırlama (SSIM >= 0.85 Posture Reset):** Son 1.5 saniyede konuşmacı merkeze nötr bakar.
 3. **Akustik Dikiş (30ms Anti-Pop):** Dijital klik olmadan Frame-0 sub-bass darbesine bağlanır.
 4. **İşitsel Bağlam Zincirleme & Askıda Tonlama (Audio Context Chaining & Suspended Intonation):**
@@ -106,11 +109,12 @@ Yapay zeka karakterinin "donuk/mumya gibi" kalmasını ve sentetik yapaylığın
 
 ## 🎯 Üretim Kuralları (Constraints)
 
-1. **Parça Süresi (8 - 10 Saniye):** Her klip bağımsız 8 - 10s olarak kurgulanır.
-2. **150 WPM Kalibrasyonu:** Her klip için tam **18 ila 24 kelime** seslendirme.
-3. **00:00 Anlık Eylem Direktifi:**
-   `Action and dialogue start immediately at 00:00.00 with zero pause or delay. Speaker begins speaking in first 0.05s. Native audio includes opening whoosh and deep 50Hz sub-bass impact at frame 0.`
-4. **Süreklilik Çapaları:** Karakter yüzü, kıyafeti, mekan ışığı promptlarda sabitlenir.
+1. **Parça Süresi (`Omni 1.2 Flash` = 8.04s Sert Tavan):** Her klip bağımsız 8 - 10s olarak kurgulanır; Google Flow `Omni 1.2 Flash` klipleri kesin `8.04s` olduğu için tüm konuşma `07.5s` öncesinde bitmelidir.
+2. **150–155 WPM & Kelime/Hece Takas Denkliği:** Her 8.04s klip için hedef **18–20 kelime** (sert üst sınır `21`). Revizyon sırasında bir ifade değiştirilirken hem kelime sayısı hem hece yükü dengelenir (`API parası ödemeden` [10 hece] → `ekstra para harcamadan` [8 hece]).
+3. **İlk 2 Saniyede Sıfır Jargon & Telaffuz Koruması:** Part 1'in ilk ~8 kelimesinde `/komut`, repo adı veya İngilizce teknik kısaltma (`API`, `CLI`, `SDK`, `JSON`) geçmez; böylece hem yazılımcı dışı izleyici kaybedilmez hem de Frame 0'da AI ses modelinin İngilizce kısaltmayı yanlış okuma riski sıfırlanır.
+4. **00:00 Anlık Eylem Direktifi:**
+   `Action and dialogue start immediately at 00:00.00 with zero pause or delay. Speaker begins speaking in first 0.05s.` *(Not: Part 1'de sonsuz döngü akışı bozulmasın diye yapay 00:00 açılış patlaması/whoosh koyulmaz; ses doğrudan doğal insan konuşmasıyla açılır.)*
+5. **Süreklilik Çapaları:** Karakter yüzü, kıyafeti, mekan ışığı yalnızca `@<SahneRef>` üzerinden sabitlenir; oda objeleri metinde tekrar tarif edilmez.
 
 ---
 

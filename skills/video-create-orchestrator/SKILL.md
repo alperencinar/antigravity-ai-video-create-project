@@ -19,8 +19,6 @@ Bu skill; referans viral videonun analizinden, çok parçalı senaryo ve prompt 
 
 ## 🧠 1. Temel İlke: "Sadece Eksik Olanı Sor, Geri Kalan Her Şeyi Otonom Yönet"
 
-> **İlk Kullanım / Yeni Kullanıcı Yönlendirmesi:** Repo yeni kurulmuşsa ve henüz kök dizinde `workspace_profile.json` yoksa (veya kullanıcı sistemi kendi markasına/hedefine göre özelleştirmek istiyorsa) önce **`/video-create-goal`** skilini çalıştır. Eğer `workspace_profile.json` ve `references/active-workspace-profile.md` mevcutsa tüm varsayılanları (sağlayıcı, dil, parça sayısı, altyazı stili, kamera kilidi) oradan devral!
-
 Ajan yeni bir video isteği aldığında veya yarım kalan bir projeyi devraldığında **önce `orchestrate.py next --dir <proje> --json` çalıştırır** ve duruma göre hareket eder.
 
 ### Ajanın Kendi Başına Otonom Karar Vereceği Şeyler (Kullanıcıya Sorma!)
@@ -91,7 +89,6 @@ Tarayıcı beklemeden, başıboş `/goal` kampanyaları veya Kling / Seedance / 
 
 | Kullanıcı İsteği / Durumu | Otonom Aksiyon & Skill |
 | :--- | :--- |
-| *"Sistemi benim kanalıma / ürünüme göre ayarla"* / İlk kurulum | **`/video-create-goal`** → Etkileşimli mülakat → skilleri & `video-edit` motorunu özelleştir → `orchestrate.py next` |
 | *"Bu viral Reels'i analiz edip benim uygulamama uyarla"* | `orchestrate.py analyze` (`/video-analyze`) → `orchestrate.py plan --blueprint ...` → `generate` → `run` |
 | *"Sıfırdan ürünüm için viral Reels yap"* | Eksik brief varsa 1 kez sor → `plan` → onay sonrası `generate` (Google Flow Browser / Higgsfield) → `run` |
 | *"Kaldığımız yerden devam et / ne eksik?"* | `orchestrate.py next --dir <proje> --json` → sadece `missing_user_inputs` varsa sor, yoksa `next_command` icra et |
@@ -135,7 +132,8 @@ python3 skills/video-create-orchestrator/scripts/orchestrate.py run --dir projec
 
 ## 📋 7. Alt Skill ve Kalite Sözleşmeleri (Değişmez Kurallar)
 
-1. **`ai-video-prompt-generator` (v2.8):** Her parça 8–10s, 18–24 kelime (150 WPM), 00:00 Zero Dead Air, Part 1 sonu retorik pivot köprüsü, `prompts.json` + `prompts.md` eş zamanlı üretimi.
-2. **`video-edit` (Universal Viral Engine v6.4):** **Sıfır Hardcoding Yasası** (tüm trim ve kesimler Whisper + Auto-VAD ile dinamik hesaplanır), `-50ms` Foley pre-roll, `-19 dBFS` SFX tavanı, EBU R128 (`-14.0 LUFS`, `TP <= -1.5 dBFS`), hece ortası kesim yasağı, sıfır yüz kapanması ($X: 370\text{–}680$), varsayılan `De-AI` sterilizasyonu.
-3. **`video-virality-predictor` (v2.6):** Kompozit virallik skoru $\ge 90/100$, konuşma başlangıcı $\le 50\text{ms}$, güvenli alan ihlali $= 0$.
-4. **Google Flow Tarayıcı Kural Kitabı:** Detaylı canlı doğrulanmış adımlar için [references/google-flow-browser-protocol.md](references/google-flow-browser-protocol.md) ve aşama matrisi için [references/workflow-orchestration-matrix.md](references/workflow-orchestration-matrix.md) dosyalarına başvurun.
+1. **`video-script-architect` (v1.2):** Üretim öncesi **7 Altın Kanca & Metin Kapısı** (`generate_script.py --audit-script`): ilk 2 saniyede sıfır teknik jargon (`/komut`, `API`, `CLI`, `repo` yasak), önleyici dürüstlük (`"ekstra para harcamadan"`), doğal konuşma dili, **Arzu Odaklı CTA kelimesi** (`REELS` > `REPO`/`FLOW`), parça başı `18–20` kelime + hece takas denkliği, HUD aynalaması ve semantik sonsuz döngü dilbilgisi (`Böylece--` / `Çünkü--`).
+2. **`ai-video-prompt-generator` (v2.9):** Her parça 8–10s (`Omni 1.2 Flash` = 8.04s), 18–20 kelime (150–155 WPM), ilk 2s sıfır jargon & telaffuz koruması, 00:00 Zero Dead Air, Part 1 sonu retorik pivot köprüsü, `prompts.json` + `prompts.md` eş zamanlı üretimi.
+3. **`video-edit` (Universal Viral Engine v6.4):** **Sıfır Hardcoding Yasası** (tüm trim ve kesimler Whisper + Auto-VAD ile dinamik hesaplanır), kutusuz süzülen altyazı (`4px` stroke + yumuşak gölge), `-50ms` Foley pre-roll, `-19 dBFS` SFX tavanı, EBU R128 (`-14.0 LUFS`, `TP <= -1.5 dBFS`), hece ortası kesim yasağı, sıfır yüz kapanması ($X: 370\text{–}680$), varsayılan `De-AI` sterilizasyonu.
+4. **`video-virality-predictor` (v2.7):** Kompozit virallik skoru $\ge 90/100$, konuşma başlangıcı $\le 50\text{ms}$, güvenli alan ihlali $= 0$, 38 noktalı retansiyon + İlk 2s Jargon & Mekanizma CTA denetimi.
+5. **Google Flow Tarayıcı Kural Kitabı:** Detaylı canlı doğrulanmış adımlar için [references/google-flow-browser-protocol.md](references/google-flow-browser-protocol.md) ve aşama matrisi için [references/workflow-orchestration-matrix.md](references/workflow-orchestration-matrix.md) dosyalarına başvurun.

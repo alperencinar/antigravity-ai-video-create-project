@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """
-video-script-architect (v1.1.0): Autonomous High-Converting Viral Video Script Generator.
+video-script-architect (v1.2.0): Autonomous High-Converting Viral Video Script Generator & Hook Copy Linter.
 Specialized for Short-Form Creators, SaaS, Marketing Education, and Hook Breakdowns.
-Employs the 8-Step Cascading Value-Loop Architecture & The 10 Attention Psychology Principles (@thebranding.ai).
+Employs the 8-Step Cascading Value-Loop Architecture, The 10 Attention Psychology Principles (@thebranding.ai),
+and the 7 Battle-Tested Hook & Copy Quality Laws (Zero-Jargon First-2s, Preemptive Truth, Desire-Anchored CTA,
+18-20w Clip Word-Budget Parity, Semantic Loop Grammar).
 """
 
 import os
+import re
 import sys
 import json
 import argparse
@@ -13,6 +16,11 @@ from datetime import datetime
 
 # Built-in archetype blueprints tailored for viral topics
 ARCHETYPE_HOOKS = {
+    "barrier_removal": {
+        "name": "Sıfır Jargon Maliyet & Sürtünme Bariyeri Kaldırıcı (Zero-Jargon Barrier Removal)",
+        "p1_hook": "Tek kuruş ekstra para harcamadan, kamera açmadan kendi {topic} sistemini kurabilirsin!",
+        "p1_cue": "[Kadraj: 1.24x->1.03x Dinamik Açılış | Metrik: $0 Ekstra | SFX: 00:00 sessiz loop açılışı]"
+    },
     "time_compression": {
         "name": "Zaman Sıkıştırmalı Otorite Kancası (Authority / Time-Compression)",
         "p1_hook": "Bunu öğrenmem tam {years} yılımı aldı ama sana {seconds} saniyede öğreteceğim!",
@@ -44,6 +52,119 @@ ARCHETYPE_HOOKS = {
         "p1_cue": "[Kadraj: 1.18x Punch-In | Rozet: 🎯 KİMLİK ÇIPASI | SFX: whoosh_pop]"
     }
 }
+
+# Patterns that kill first-2s mass scroll-stop OR trigger AI voice mispronunciation at Frame 0
+FIRST_2S_JARGON_PATTERNS = [
+    (r"(?:^|\s)/[a-z0-9][a-z0-9_-]{2,}", "slash_command"),
+    (r"\b(?:api|cli|sdk|json|yaml|mcp|ssh|sql|ffmpeg|pytest|git|npm|pip)\b", "dev_acronym_or_tool"),
+    (r"\b(?:repo|repoyu|reponun|github|localhost|endpoint|webhook|pipeline|script|terminal)\b", "developer_jargon"),
+    (r"https?://\S+", "raw_url"),
+]
+
+MECHANISM_CTA_WORDS = {"REPO", "FLOW", "CLI", "API", "JSON", "GIT", "SDK", "SCRIPT", "MCP", "CODE", "GITHUB"}
+
+TECH_CALQUE_PATTERNS = [
+    (r"kodlar[ıi]\s+(?:bugün\s+)?bedava\s+a[çc]t[ıi]m", "Use natural Turkish 'bedava yayınladım' instead of calque 'bedava açtım'."),
+    (r"kurulum\s+komutunu\s+[çc]al[ıi][şs]t[ıi]r", "High perceived technical friction — describe the effortless user action instead of running setup commands."),
+]
+
+LOOP_BRIDGE_PATTERN = re.compile(
+    r"(?:böylece|bu\s+sayede|çünkü|işte\s+bu\s+yüzden|peki\s+nasıl\s+mı|peki\s+neden\s+mi)\s*(?:--|\.\.\.)?\s*$",
+    re.IGNORECASE,
+)
+
+
+def audit_script_copy(script_text: str, max_words_per_part: int = 21) -> dict:
+    """Audits a 1-to-4-part viral script against the 7 Battle-Tested Hook & Copy Quality Laws."""
+    raw = (script_text or "").strip()
+    if not raw:
+        return {"passed": False, "score": 0, "warnings": ["Empty script provided."], "parts": []}
+
+    # Detect explicit Part lines (e.g. "Part 1: ..." or paragraph splits)
+    part_matches = re.findall(r"(?:^|\n)\s*Part\s*\d+[^\n:]*:\s*(.+)", raw, flags=re.IGNORECASE)
+    if part_matches:
+        parts = [p.strip().strip('"').strip("'") for p in part_matches if p.strip()]
+    else:
+        paragraphs = [p.strip() for p in re.split(r"\n\s*\n", raw) if p.strip()]
+        parts = paragraphs if len(paragraphs) > 1 else [raw]
+
+    warnings = []
+    score = 100
+
+    # Law 1: First-2s (first 8 words of Part 1) Zero-Jargon Guard
+    p1_words = re.findall(r"\S+", parts[0])
+    opening_window = " ".join(p1_words[:8])
+    jargon_hits = []
+    for pat, label in FIRST_2S_JARGON_PATTERNS:
+        for m in re.finditer(pat, opening_window, flags=re.IGNORECASE):
+            jargon_hits.append({"token": m.group(0).strip(), "type": label})
+    if jargon_hits:
+        score -= 25
+        tokens = ", ".join(h["token"] for h in jargon_hits)
+        warnings.append(
+            f"[Law 1 - First-2s Jargon] Opening 8 words contain technical jargon/commands ({tokens}). "
+            "Lead with universal outcome + barrier removal and move tool names to Part 2-4."
+        )
+
+    # Law 2: Preemptive Truth Check (claims absolute zero cost while mentioning a paid plan later)
+    full_text = " ".join(parts)
+    mentions_paid_sub = bool(re.search(r"\b(?:gemini\s+pro|chatgpt\s+plus|claude\s+pro|pro\s+abonelik)\b", full_text, re.IGNORECASE))
+    has_absolute_free = bool(re.search(r"\b(?:sıfır\s+tl|hiç\s+para\s+ödemeden|tamamen\s+ücretsiz)\b", parts[0], re.IGNORECASE))
+    has_ekstra_qualifier = bool(re.search(r"\b(?:ekstra\s+para|ek\s+bütçe|ek\s+ücret|ek\s+maliyet)\b", parts[0], re.IGNORECASE))
+    if mentions_paid_sub and has_absolute_free and not has_ekstra_qualifier:
+        score -= 10
+        warnings.append(
+            "[Law 2 - Preemptive Truth] Part 1 claims absolute zero cost while a paid subscription is mentioned later. "
+            "Qualify Part 1 with 'ekstra para harcamadan' to preempt skeptical comments."
+        )
+
+    # Law 3: Natural Spoken Language / Tech Calque Check
+    for pat, msg in TECH_CALQUE_PATTERNS:
+        if re.search(pat, full_text, flags=re.IGNORECASE):
+            score -= 8
+            warnings.append(f"[Law 3 - Natural Speech] {msg}")
+
+    # Law 4: Desire-Anchored CTA Keyword Check
+    cta_match = re.search(r"(?:yoruma|yorumlara|comment)\s+['\"]?([A-Za-zÇĞİÖŞÜçğıöşü0-9_-]{2,15})['\"]?", full_text, flags=re.IGNORECASE)
+    cta_keyword = cta_match.group(1).upper() if cta_match else None
+    if cta_keyword and cta_keyword in MECHANISM_CTA_WORDS:
+        score -= 12
+        warnings.append(
+            f"[Law 4 - Mechanism CTA] CTA keyword '{cta_keyword}' is a developer/tool mechanism word. "
+            "Switch to a short Desire-Word matching what the viewer wants (e.g., REELS, SİSTEM, FORMÜL)."
+        )
+
+    # Law 5: Per-Part Word Budget Parity (18-20 words target for 8.04s Omni clips)
+    part_stats = []
+    for idx, p in enumerate(parts, 1):
+        wc = len(re.findall(r"\S+", p))
+        status = "OPTIMAL" if 16 <= wc <= 20 else ("TIGHT_OK" if wc == max_words_per_part else ("TOO_LONG" if wc > max_words_per_part else "SHORT"))
+        part_stats.append({"part": idx, "word_count": wc, "status": status})
+        if wc > max_words_per_part:
+            score -= 10
+            warnings.append(
+                f"[Law 5 - Word Budget] Part {idx} has {wc} words (hard max {max_words_per_part} for 8.04s Omni 1.2 Flash clips). Trim to 18-20 words."
+            )
+
+    # Law 7: Infinite Loop Bridge Presence
+    has_loop_bridge = bool(LOOP_BRIDGE_PATTERN.search(parts[-1].strip()))
+    if not has_loop_bridge:
+        score -= 8
+        warnings.append(
+            "[Law 7 - Loop Bridge] Final part does not end with a suspended loop bridge ('Böylece--', 'Çünkü--', 'Peki nasıl mı?--')."
+        )
+
+    score = max(0, min(100, score))
+    return {
+        "passed": len(warnings) == 0,
+        "score": score,
+        "first_2s_window": opening_window,
+        "first_2s_jargon_hits": jargon_hits,
+        "cta_keyword": cta_keyword,
+        "has_loop_bridge": has_loop_bridge,
+        "parts": part_stats,
+        "warnings": warnings,
+    }
 
 def generate_cascading_script(topic, niche, hook_type, cta_keyword, target_duration=30, 
                               identity_target=None, proof_anchor=None, novelty_interrupt=None,
@@ -249,20 +370,38 @@ def generate_cascading_script(topic, niche, hook_type, cta_keyword, target_durat
     }
 
 def main():
-    parser = argparse.ArgumentParser(description="AI Video Script Architect (v1.1.0 - Attention Psychology Engine)")
+    parser = argparse.ArgumentParser(description="AI Video Script Architect (v1.2.0 - Attention Psychology & Hook Copy Linter)")
     parser.add_argument("--topic", default="Viral Video Kancaları ve Tutundurma Formülü", help="Video konusu veya ana tema")
     parser.add_argument("--niche", default="creator_marketing", choices=["creator_marketing", "saas_dev", "finance_money", "fitness_health", "ecommerce", "general"], help="Sektörel niş")
-    parser.add_argument("--hook-type", default="time_compression", choices=["time_compression", "excuse_busting", "controversial", "paradox_question", "generational_gap", "identity_first"], help="Kanca arketipi")
-    parser.add_argument("--cta-keyword", default="FORMÜL", help="DM otomasyonu için yoruma yazılacak anahtar kelime")
+    parser.add_argument("--hook-type", default="time_compression", choices=["barrier_removal", "time_compression", "excuse_busting", "controversial", "paradox_question", "generational_gap", "identity_first"], help="Kanca arketipi")
+    parser.add_argument("--cta-keyword", default="REELS", help="DM otomasyonu için yoruma yazılacak arzu odaklı anahtar kelime")
     parser.add_argument("--duration", type=int, default=30, help="Hedef süre (saniye)")
     parser.add_argument("--identity-target", default=None, help="07 Identity: Hedef persona/kabile çağrısı (Örn: 'tek başına kod yazan kurucu')")
     parser.add_argument("--proof-anchor", default=None, help="08 Authority: Canlı kanıt direktifi (Örn: '325K Takipçi Analitiği' veya 'Stripe Dashboard')")
     parser.add_argument("--novelty-interrupt", default=None, help="06 Novelty: Ezber bozan zıt argüman veya kalıp kırma")
     parser.add_argument("--loop-mode", default="dm", choices=["dm", "profile_binge", "series_chain"], help="10 Loops: Çıkış döngü stratejisi")
     parser.add_argument("--series-episode", default=None, help="03 Expectation: Seri bölüm numarası (Örn: 'Bölüm 1/3')")
+    parser.add_argument("--audit-script", default=None, help="Mevcut senaryo dosyasını veya ham metni 7 Altın Kanca & Metin Yasasına göre denetle")
     parser.add_argument("--output", default=None, help="Çıktının kaydedileceği dosya yolu (.md veya .json)")
     parser.add_argument("--json", action="store_true", help="JSON formatında çıktı ver")
     args = parser.parse_args()
+
+    if args.audit_script:
+        raw_text = args.audit_script
+        if os.path.exists(args.audit_script):
+            with open(args.audit_script, "r", encoding="utf-8") as sf:
+                raw_text = sf.read()
+        audit_res = audit_script_copy(raw_text)
+        if args.json:
+            print(json.dumps(audit_res, indent=2, ensure_ascii=False))
+        else:
+            status = "PASS" if audit_res["passed"] else "WARN"
+            print(f"[Hook & Copy Linter] {status} | Score: {audit_res['score']}/100 | CTA: {audit_res['cta_keyword']} | Loop: {audit_res['has_loop_bridge']}")
+            for ps in audit_res["parts"]:
+                print(f"  - Part {ps['part']}: {ps['word_count']} words ({ps['status']})")
+            for w in audit_res["warnings"]:
+                print(f"  ⚠️  {w}")
+        sys.exit(0 if audit_res["passed"] else 2)
 
     script_pkg = generate_cascading_script(
         topic=args.topic,

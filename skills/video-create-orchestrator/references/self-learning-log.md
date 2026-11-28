@@ -85,3 +85,22 @@ Bu belge, `video-create-orchestrator` sisteminin canlı üretim koşularında ka
   - **Sıfır Oda-Kelimesi Kuralı:** Referans sahne fotoğrafı varken promptta `"dark wall"`, `"floating LED shelves"`, `"wooden desk"` gibi oda unsurlarının **adını bile anma** (Part 1 `93.9` ve Part 2 `94.6` bunu anmadığı için kusursuz kopyaladı!).
   - **Zorunlu Obje-Obje Fark QA:** Her klibin 8 saniyelik contact sheet'i (`fps=1,tile=4x2`) referans fotoğrafla yan yana açılarak referansta olmayan ekstra her obje kontrol edilir; 1 tane bile uydurma eşya varsa reddedilir.
 
+## Öğrenme #12 — İlk 2 Saniyede Sıfır Teknik Jargon, Önleyici Dürüstlük & Hece Takas Denkliği
+- **Gözlenen Senaryo Evrimi (Video 20 Açık Kaynak Lansman Kancası):**
+  1. İlk taslak `/video-create-orchestrator` ile açıldığında, teknik olmayan izleyicinin ilk 1.5 saniyede *"bu beni aşar"* deyip kaydıracağı tespit edildi.
+  2. İkinci taslak `"Tek kuruş API parası ödemeden..."` daha güçlü olsa da `"API"` kelimesi hem kitleyi geliştiricilerle daralttı hem de `00:01`'de İngilizce kısaltma (`[Ey-Pi-Ay]`) telaffuz riski taşıdı.
+  3. Final kırılım: **`"Tek kuruş ekstra para harcamadan, kamera açmadan kendi viral Reels sistemini kurabilirsin; tüm kodları bugün bedava yayınladım! Peki nasıl mı?"`**
+     - Kitleyi 3× genişletti, Part 3'teki `"sadece Gemini Pro ile"` ifadesine karşı *"Ee Gemini Pro paralı!"* yorum itirazını `"ekstra"` kelimesiyle baştan kesti, **tam 20 kelime** sınırını korurken **2 hece kısaldı** (`10 hece → 8 hece`), ve Frame 0 telaffuz riskini sıfırladı.
+- **Kalıcı Sistem Kalkanı:**
+  - `video-script-architect/references/hook-and-copy-lessons-learned.md` + `generate_script.py --audit-script` + `video-virality-predictor/scripts/analyze_video.py` (`audit_hook_copy_quality` & `#38 Zero-Jargon Barrier Removal Hook`): İlk 8 kelimedeki `/komut`, `API`, `CLI`, `SDK`, `repo`, URL sızıntılarını otomatik uyarır ve puan kırar; teknik mekanizmayı Part 2–4'e erteler.
+
+## Öğrenme #13 — Arzu Odaklı CTA Kelimesi (`REELS` > `REPO`/`FLOW`), Doğal Konuşma Dili, HUD Aynalama & Semantik Döngü Dilbilgisi
+- **Gözlenen Senaryo Evrimi (Video 20 Part 1–4 & CTA):**
+  1. **CTA Seçimi:** `REPO` ve `FLOW` gibi araç/mekanizma kelimeleri yerine izleyicinin asıl hedefini yansıtan **`REELS`** seçildi (sıfır otomatik düzeltme sürtünmesi, hem içerik üreticisine hem yazılımcıya anında hitap).
+  2. **Doğal Konuşma & Kurulum Sürtünmesi:** `"bedava açtım"` → **`"bedava yayınladım"`**; *"repoyu indirip tek kurulum komutunu çalıştırıyorsun"* → **`"Antigravity'ye repo linkini verip bunu nasıl kurarız yazınca sistem repoyu kuruyor, sana sorular sorup sana özel tüm ayarları kendi yapıyor"`**.
+  3. **Ses-Görsel HUD Aynalaması:** Konuşmadan `API` çıkarıldığı anda Part 1 üst metrik rozeti de `$0 API` → **`$0 Ekstra`** olarak senkronize edildi.
+  4. **Semantik Döngü Dilbilgisi:** Part 1 fayda/sonuç cümlesiyle açıldığı için kapanışta `"Çünkü--"` yerine **`"Böylece--"`** kullanılarak `"...yoruma REELS yaz ve takibe al! Böylece-- tek kuruş ekstra para harcamadan..."` kusursuz neden-sonuç cümlesi kuruldu.
+- **Kalıcı Sistem Kalkanı:**
+  - `video-virality-predictor/scripts/analyze_video.py`: `#30` desenine `böylece|bu sayede|işte bu yüzden`, `#37` desenine Türkçe yönelme eki (`yoruma REELS yaz`) desteği ve `MECHANISM_CTA_KEYWORDS` uyarısı eklendi.
+  - `video-script-architect` ve `video-create-goal`: Arzu Odaklı CTA kuralı ve 7 Altın Kanca & Metin Yasası üretim öncesi kapı olarak kilitlendi.
+

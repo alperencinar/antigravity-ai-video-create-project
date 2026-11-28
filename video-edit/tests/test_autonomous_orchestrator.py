@@ -392,3 +392,68 @@ def test_video_create_goal_configure_workspace(tmp_path):
     assert any("flow.google.com" in n and "Gemini Pro" in n for n in payload["environment"]["notes"])
 
 
+def test_hook_copy_linter_and_virality_guards(tmp_path):
+    """Verifies the 7 Hook & Copy Quality Laws in video-script-architect and video-virality-predictor."""
+    script_gen_py = WORKSPACE_ROOT / "skills" / "video-script-architect" / "scripts" / "generate_script.py"
+    virality_py = WORKSPACE_ROOT / "skills" / "video-virality-predictor" / "scripts" / "analyze_video.py"
+
+    # 1. Weak jargon-heavy draft -> MUST BE FLAGGED (exit 2)
+    weak_script = (
+        "Part 1: Tek kuruş API parası ödemeden /video-create-orchestrator ile tüm kodları bugün bedava açtım!\n"
+        "Part 2: Repoyu indirip tek kurulum komutunu çalıştırıyorsun ve ayarları bitiriyorsun.\n"
+        "Part 3: Sadece Gemini Pro ile sahneleri üretip altyazı ve kurguyu yapıyorsun.\n"
+        "Part 4: GitHub linki için yoruma REPO yaz ve takibe al."
+    )
+    weak_file = tmp_path / "weak_script.txt"
+    weak_file.write_text(weak_script, encoding="utf-8")
+
+    code, stdout, stderr = run_cli(script_gen_py, "--audit-script", str(weak_file), "--json")
+    assert code == 2, f"Weak jargon script must be flagged: code={code}\n{stdout}\n{stderr}"
+    weak_rep = json.loads(stdout)
+    assert weak_rep["passed"] is False
+    assert len(weak_rep["first_2s_jargon_hits"]) >= 1
+    assert weak_rep["cta_keyword"] == "REPO"
+    assert weak_rep["has_loop_bridge"] is False
+    assert any("Law 1" in w for w in weak_rep["warnings"])
+    assert any("Law 3" in w for w in weak_rep["warnings"])
+    assert any("Law 4" in w for w in weak_rep["warnings"])
+
+    # 2. Gold-standard Video 20 final 4-part script -> MUST PASS 100/100 (exit 0)
+    gold_script = (
+        "Part 1: Tek kuruş ekstra para harcamadan, kamera açmadan kendi viral Reels sistemini kurabilirsin; tüm kodları bugün bedava yayınladım! Peki nasıl mı?\n"
+        "Part 2: Antigravity'ye repo linkini verip bunu nasıl kurarız yazınca sistem repoyu kuruyor, sana sorular sorup sana özel tüm ayarları kendi yapıyor.\n"
+        "Part 3: İster kişisel markan, ister uygulaman için: sadece Gemini Pro ile sahneleri üretip altyazı, ses efekti ve kurguyu baştan sona yapıyor.\n"
+        "Part 4: Üstelik her sahneyi halüsinasyona karşı denetleyip doksan üstü puanla onaylıyor. GitHub linki için yoruma REELS yaz ve takibe al! Böylece--"
+    )
+    gold_file = tmp_path / "gold_script.txt"
+    gold_file.write_text(gold_script, encoding="utf-8")
+
+    code, stdout, stderr = run_cli(script_gen_py, "--audit-script", str(gold_file), "--json")
+    assert code == 0, f"Gold script must pass 100/100: code={code}\n{stdout}\n{stderr}"
+    gold_rep = json.loads(stdout)
+    assert gold_rep["passed"] is True
+    assert gold_rep["score"] == 100
+    assert gold_rep["cta_keyword"] == "REELS"
+    assert gold_rep["has_loop_bridge"] is True
+    assert all(p["word_count"] == 20 for p in gold_rep["parts"])
+
+    # 3. Virality predictor semantic retention + first-2s copy guard
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("virality_analyze", str(virality_py))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    ret_gold = mod.audit_semantic_retention_cues(gold_script)
+    cue_ids = {c["id"] for c in ret_gold["detected_cues"]}
+    assert 30 in cue_ids  # Böylece-- loop bridge
+    assert 37 in cue_ids  # yoruma REELS yaz DM funnel
+    assert 38 in cue_ids  # Zero-Jargon Barrier Removal Hook
+    assert ret_gold["hook_copy_quality"]["first_2s_clean"] is True
+    assert ret_gold["hook_copy_quality"]["warnings"] == []
+
+    ret_weak = mod.audit_semantic_retention_cues(weak_script)
+    assert ret_weak["hook_copy_quality"]["first_2s_clean"] is False
+    assert ret_weak["hook_copy_quality"]["mechanism_cta_warning"] is not None
+
+
+

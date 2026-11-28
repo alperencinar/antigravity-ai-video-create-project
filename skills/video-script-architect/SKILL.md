@@ -1,19 +1,19 @@
 ---
 name: video-script-architect
-version: 1.1.0
+version: 1.2.0
 description: |
   Architect and write high-converting, viral short-form video scripts (TikTok, Instagram Reels, YouTube Shorts) for creators, SaaS, marketing education, and hook breakdowns.
-  Specializes in the 8-Step Cascading Value-Loop Architecture & The 10 Attention Psychology Principles (@thebranding.ai: Curiosity, Recognition, Expectation, Tension, Payoff, Novelty, Identity, Authority, Consistency, Loops), 37 Hook Archetypes, 150 WPM pacing calibration, edit-ready visual cues, on-screen card overlays, and studio audio SFX directions.
-  Use when: "write video script", "create viral script", "senaryo yaz", "kısa video senaryosu", "reels senaryosu", "tiktok senaryosu", "teleprompter metni", "video metni hazırla", "cascading loop script", "hook breakdown script", "senaryo hazırla", "attention psychology script".
-argument-hint: "[--topic <topic>] [--niche <niche>] [--hook-type <type>] [--duration 30|45] [--identity-target <persona>] [--proof-anchor <proof>] [--loop-mode dm|profile_binge|series_chain] [--series-episode <ep>] [--output <path>]"
+  Specializes in the 8-Step Cascading Value-Loop Architecture, The 10 Attention Psychology Principles (@thebranding.ai), the 7 Battle-Tested Hook & Copy Quality Laws (Zero-Jargon First-2s, Preemptive Truth, Natural Speech, Desire-Anchored CTA, 18-20w Word/Syllable Parity, Audio-Visual HUD Mirroring, Semantic Loop-Bridge Grammar), 38 Hook Archetypes, 150 WPM pacing calibration, edit-ready visual cues, on-screen card overlays, and studio audio SFX directions.
+  Use when: "write video script", "create viral script", "senaryo yaz", "kısa video senaryosu", "reels senaryosu", "tiktok senaryosu", "teleprompter metni", "video metni hazırla", "cascading loop script", "hook breakdown script", "senaryo hazırla", "attention psychology script", "hook kalite denetimi".
+argument-hint: "[--topic <topic>] [--niche <niche>] [--hook-type <type>] [--duration 30|45] [--identity-target <persona>] [--proof-anchor <proof>] [--loop-mode dm|profile_binge|series_chain] [--series-episode <ep>] [--audit-script <path_or_text>] [--output <path>]"
 allowed-tools: Bash, view_file, write_to_file
 ---
 
-# Video Script Architect (Dikey Video Senaryo & Teleprompter Mimarı v1.1)
+# Video Script Architect (Dikey Video Senaryo & Teleprompter Mimarı v1.2)
 
 Yapay zeka video prompt karmaşasından (kamera rigleri, lens filtreleri vb.) tamamen arındırılmış; doğrudan **içerik üreticisinin (creator) kameraya okuyacağı veya seslendirmenin icra edeceği**, kurgu motorlarıyla (`video-edit` ve `talking-head-recut`) %100 uyumlu **profesyonel viral kısa video senaryoları** hazırlayan uzman mimarlık skilidir. 
 
-**v1.1.0 Güncellemesi:** `@thebranding.ai` dikkat psikolojisi ilkeleri (Kimlik Çıpası, Canlı Kanıt Kurgusu, Binge-Loop Profil Köprüsü ve Episodik Dizi Kurgusu) sisteme entegre edilmiştir.
+**v1.2.0 Güncellemesi:** Canlı prodüksiyon iterasyonlarından çıkarılan **7 Altın Kanca, Metin ve CTA Yasası** ([references/hook-and-copy-lessons-learned.md](references/hook-and-copy-lessons-learned.md)), **`barrier_removal`** kanca arketipi ve otomatik **`--audit-script`** senaryo/kanca kalite denetleyicisi eklendi.
 
 ---
 
@@ -37,12 +37,33 @@ python3 skills/video-script-architect/scripts/generate_script.py \
 ```
 
 ### 2. Desteklenen Kanca Modelleri (`--hook-type`):
+* `barrier_removal`: *Sıfır Jargon Maliyet & Sürtünme Bariyeri Kaldırıcı ("Tek kuruş ekstra para harcamadan, kamera açmadan...")*
 * `time_compression`: *Zaman Sıkıştırmalı Otorite ("10 yılımı aldı ama 60 saniyede öğreteceğim")*
 * `identity_first`: *Hedef Persona / Kimlik Çıpası ("Eğer tek başına çalışan bir yazılımcıysan...")*
 * `excuse_busting`: *Önleyici Savunma Kırıcı ("Bana bunun pahalı olduğunu sakın söylemeyin")*
 * `controversial`: *Ezber Bozan Mit Yıkımı ("Herkesin doğru bildiği bu kural kaslarınızı öldürüyor")*
 * `paradox_question`: *Ultra-Spesifik Bilişsel Çelişki ("Hem X yapıp hem Y'den 10 günde kurtulmak...")*
 * `generational_gap`: *Kültürel / Ebeveynsel Bilgi Boşluğu ("Babanın para hakkında öğretmesi gereken şey")*
+
+### 2B. Üretim Öncesi Otomatik Senaryo & Kanca Denetimi (`--audit-script`)
+
+```bash
+python3 skills/video-script-architect/scripts/generate_script.py --audit-script projects/<marka>/script.txt --json
+```
+
+---
+
+## 🛡️ Üretim Öncesi 7 Altın Kanca & Metin Kalite Kapısı
+
+Her senaryo, seslendirme veya AI klip kredisi harcanmadan önce şu 7 kapıdan geçirilir *(detay ve örnekler: [references/hook-and-copy-lessons-learned.md](references/hook-and-copy-lessons-learned.md))*:
+
+1. **İlk 2 Saniyede Sıfır Jargon:** İlk ~8 kelimede `/komut`, repo adı, `API`, `CLI`, `SDK`, `JSON` gibi teknik terimlere izin verilmez; evrensel fayda + bariyer kaldırma ile açılır *(teknik mekanizma Part 2–4'e bırakılır)*.
+2. **Önleyici Dürüstlük:** Part 2–4'te temel bir ücretli abonelik (örn. Gemini Pro) geçiyorsa Part 1'de *"sıfır TL"* yerine **`"ekstra para harcamadan"`** kullanılarak yorum itirazları baştan kesilir.
+3. **Doğal Konuşma & Sürtünmesiz Kurulum:** Çeviri kokan teknik jargonu (`"kodları açtım"`, `"kurulum komutunu çalıştır"`) doğal konuşmayla (`"kodları bugün bedava yayınladım"`, `"repo linkini verip nasıl kurarız yazınca sistem kendi kuruyor"`) değiştir.
+4. **Arzu Odaklı CTA Kelimesi:** Yorum kelimesi daima izleyicinin **arzusunu** anlatan tek, kısa, klavye-dostu kelime olur (**`REELS`**, `SİSTEM`, `FORMÜL`) — asla araç/mekanizma kelimesi (`REPO`, `FLOW`, `CLI`) değil.
+5. **Kelime & Hece Takas Denkliği:** 8.04s AI klipleri için parça başı **18–20 kelime** (sert üst sınır: `21`) korunur; geç revizyonlarda hece farkı da kontrol edilir.
+6. **Ses-Görsel HUD Aynalaması:** Konuşma kancasından çıkarılan jargon, ekrandaki metrik/rozet metninden de anında çıkarılır (`$0 API` → `$0 Ekstra`).
+7. **Semantik Sonsuz Döngü Dilbilgisi:** Fayda açılışına **`"Böylece--"`**, iddia/uyarı açılışına **`"Çünkü--"`** bağlanır ve `Son Cümle + Part 1 Başlangıcı` tek cümle gibi yüksek sesle test edilir.
 
 ### 3. Çıkış Döngü Modları (`--loop-mode`):
 * `dm`: *ManyChat anahtar kelime tetikleyicisi ("Yorumlara FORMÜL yaz")*

@@ -68,7 +68,7 @@ Kullanıcı `/video-create-goal` çağırdığında önce mevcut bir `workspace_
 ### Tur 2 — Kısa Marka & İçerik Detayları (Düz metinle 4 kısa madde iste)
 1. **Marka / Kanal Adın ve Ana Konun:** Videolarında ne anlatıyorsun veya hangi ürünü tanıtıyorsun?
 2. **Dil, Hedef Platform & Video Uzunluğu:** (Örn. Türkçe · Instagram Reels + Shorts · 30 saniye / 4 parça)
-3. **İzleyiciden İstediğin Aksiyon (CTA):** (Örn. *"Yoruma FLOW yaz"*, *"Biodaki linkten indir"*, *"Takibe al"*) ve varsa **marka rengin** (örn. zümrüt yeşili `#10B981`, elektrik mavisi `#38BDF8`).
+3. **İzleyiciden İstediğin Aksiyon (CTA):** (Örn. *"Yoruma REELS yaz"*, *"Yoruma SİSTEM yaz"*, *"Biodaki linkten indir"*, *"Takibe al"* — araç/mekanizma kelimesi (`REPO`/`FLOW`) yerine izleyicinin **arzusunu** anlatan tek kelime öner) ve varsa **marka rengin** (örn. zümrüt yeşili `#10B981`, elektrik mavisi `#38BDF8`).
 4. **Elindeki Hazır Varlıklar:** Referans fotoğraf (`scene_reference.jpg`), beğendiğin örnek viral video/link, uygulama ekran kaydı (`screen_record.mp4`) veya telifsiz arka plan müziğin var mı?
 
 ---
