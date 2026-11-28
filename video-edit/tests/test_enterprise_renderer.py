@@ -31,7 +31,9 @@ from core.enterprise_renderer import (
     RetentionProgressBar,
     MacOsPromptWindow,
     GlassCardRenderer,
-    EnterpriseOverlayComposer
+    EnterpriseOverlayComposer,
+    resolve_font_path,
+    fit_font,
 )
 
 class RemotionSpringPhysicsTests(unittest.TestCase):
@@ -164,6 +166,30 @@ class GlassCardRendererTests(unittest.TestCase):
         self.assertEqual(margin, 20)
         self.assertEqual(shadow.size, (240, 140))
         self.assertEqual(shadow.mode, "RGBA")
+
+
+class FontResolutionTests(unittest.TestCase):
+    def test_bold_prefers_static_weight_over_sfnsrounded_on_macos(self):
+        arial_bold = Path("/System/Library/Fonts/Supplemental/Arial Bold.ttf")
+        if arial_bold.exists():
+            resolved = resolve_font_path("bold")
+            self.assertEqual(resolved, str(arial_bold))
+
+        arial_black = Path("/System/Library/Fonts/Supplemental/Arial Black.ttf")
+        if arial_black.exists():
+            resolved_black = resolve_font_path("black")
+            self.assertEqual(resolved_black, str(arial_black))
+
+    def test_fit_font_auto_shrinks_within_bounds(self):
+        long_title = "E-TİCARET VE ÜRÜN REELS MOTORU ÇOK UZUN BAŞLIK TESTİ"
+        f = fit_font("black", long_title, start_size=42, min_size=10, max_width=420)
+        bb = f.getbbox(long_title)
+        self.assertLessEqual(bb[2] - bb[0], 420)
+
+        realistic = "E-TİCARET & ÜRÜN REELS MOTORU"
+        f2 = fit_font("black", realistic, start_size=44, min_size=18, max_width=860)
+        bb2 = f2.getbbox(realistic)
+        self.assertLessEqual(bb2[2] - bb2[0], 860)
 
 
 if __name__ == "__main__":

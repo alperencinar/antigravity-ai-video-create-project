@@ -25,18 +25,28 @@ from PIL import Image, ImageDraw, ImageFont, ImageFilter
 # Cross-platform font candidates for macOS, Linux (Debian/Ubuntu/Arch), and Windows
 FONT_CANDIDATES: Dict[str, List[str]] = {
     "bold": [
-        "/System/Library/Fonts/SFNSRounded.ttf",
-        "/System/Library/Fonts/SFNS.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
         "/Library/Fonts/Arial Bold.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
         "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
+        "/System/Library/Fonts/SFNSRounded.ttf",
+        "/System/Library/Fonts/SFNS.ttf",
         "C:\\Windows\\Fonts\\arialbd.ttf",
         "C:\\Windows\\Fonts\\segoeui.ttf",
     ],
+    "black": [
+        "/System/Library/Fonts/Supplemental/Arial Black.ttf",
+        "/Library/Fonts/Arial Black.ttf",
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "C:\\Windows\\Fonts\\ariblk.ttf",
+    ],
     "regular": [
-        "/System/Library/Fonts/SFNS.ttf",
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
         "/Library/Fonts/Arial.ttf",
+        "/System/Library/Fonts/SFNS.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
         "/usr/share/fonts/truetype/freefont/FreeSans.ttf",
@@ -58,11 +68,12 @@ FONT_CANDIDATES: Dict[str, List[str]] = {
         "C:\\Windows\\Fonts\\seguiemj.ttf",
     ],
     "subtitle": [
+        "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
         "/System/Library/Fonts/Supplemental/Arial Black.ttf",
         "/Library/Fonts/Arial Black.ttf",
-        "/System/Library/Fonts/SFNSRounded.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
         "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "/System/Library/Fonts/SFNSRounded.ttf",
         "C:\\Windows\\Fonts\\ariblk.ttf",
     ],
 }
@@ -94,7 +105,7 @@ def resolve_font(font_key: str, size: int) -> Union[ImageFont.FreeTypeFont, Imag
         except Exception:
             pass
     # If font_key wasn't found directly, try bold fallback for subtitle
-    if font_key == "subtitle":
+    if font_key in ("black", "subtitle"):
         bold_path = resolve_font_path("bold")
         if bold_path:
             try:
@@ -102,6 +113,28 @@ def resolve_font(font_key: str, size: int) -> Union[ImageFont.FreeTypeFont, Imag
             except Exception:
                 pass
     return ImageFont.load_default()
+
+
+def fit_font(
+    font_key: str,
+    text: str,
+    start_size: int = 36,
+    min_size: int = 18,
+    max_width: int = 860,
+) -> Union[ImageFont.FreeTypeFont, ImageFont.ImageFont]:
+    """Auto-shrink font size smoothly so titles and labels never clip horizontally."""
+    sz = start_size
+    font = resolve_font(font_key, sz)
+    while sz > min_size:
+        try:
+            bb = font.getbbox(text)
+            if (bb[2] - bb[0]) <= max_width:
+                break
+        except Exception:
+            break
+        sz -= 1
+        font = resolve_font(font_key, sz)
+    return font
 
 
 # ==============================================================================
@@ -443,8 +476,8 @@ class RetentionProgressBar:
         bar_w = bar_x2 - bar_x1
         bar_y = top_y + 171  # Y: 401 standard
 
-        # Track background groove
-        draw.rounded_rectangle([bar_x1, bar_y, bar_x2, bar_y + 3], radius=2, fill=(255, 255, 255, 25))
+        # Track background groove (Broadcast 7px height for mobile clarity)
+        draw.rounded_rectangle([bar_x1, bar_y, bar_x2, bar_y + 7], radius=4, fill=(255, 255, 255, 36))
 
         prog = min(1.0, max(0.0, sec / total_duration)) if total_duration > 0 else 0.0
         fill_w = int(bar_w * prog)
@@ -456,7 +489,7 @@ class RetentionProgressBar:
         b = int(247 + (94 - 247) * prog)
 
         if fill_w > 4:
-            draw.rounded_rectangle([bar_x1, bar_y - 1, head_x, bar_y + 4], radius=2, fill=(r, g, b, 230))
+            draw.rounded_rectangle([bar_x1, bar_y, head_x, bar_y + 7], radius=4, fill=(r, g, b, 245))
 
         # Ambient color glow dot centered at head_x
         draw.ellipse([head_x - 14, bar_y + 2 - 14, head_x + 14, bar_y + 2 + 14], fill=(r, g, b, 70))
@@ -509,10 +542,10 @@ class EnterpriseOverlayComposer:
 
         self.phone_icon_tuple = RetentionProgressBar.prepare_phone_emoji_icon()
 
-        # Fonts
-        self.font_tag = resolve_font("bold", 22)
-        self.font_title = resolve_font("bold", 38)
-        self.font_sub = resolve_font("regular", 24)
+        # Fonts (static heavy/bold fonts avoid macOS SFNSRounded variable Regular fallback)
+        self.font_tag = fit_font("bold", self.series_tag, start_size=22, min_size=14, max_width=860)
+        self.font_title = fit_font("black", self.project_title, start_size=38, min_size=24, max_width=860)
+        self.font_sub = resolve_font("bold", 24)
         self.font_list_inactive = resolve_font("bold", 20)
         self.font_list_active = resolve_font("bold", 21)
         self.font_subtitles = resolve_font("subtitle", 44)

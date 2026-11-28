@@ -231,7 +231,7 @@ Antigravity veya Claude Code, kurgu direktiflerini proje klasöründeki `video_c
 
 ### 12. Mekansal Hiyerarşi, Anti-Clutter (Sıfır Metin Yorgunluğu) & Sıfır Yüz Kapanması
 - **Açık Yüz Koridoru:** Konuşmacının yüz, baş ve mimik koridoru ($X: 300\text{–}780, Y: 290\text{–}1060$) %100 açık tutulur.
-- **İnce Üst Başlık Standardı (No Giant Top Banners):** Üst başlık hapı `Y: 165–275` bandında, **en fazla `110px` yükseklikte** (1 kısa üst etiket + 1 kısa başlık + ince 4px ilerleme çubuğu) tasarlanır; konuşmacı başının üstünde en az `170px` ferah alan bırakılır.
+- **Yayın Kalitesinde Üst Başlık Standardı (Readable Broadcast Header):** Üst başlık hapı `X: 80–1000, Y: 124–242` bandında (`920×118px`, konuşmacı başının üstünde en az `170px` ferah alanla) konumlanır. macOS değişken ince `SFNSRounded.ttf` yerine statik **`Arial Bold` (`18–20px` üst etiket, `42px` altyazı)** + **`Arial Black` (`35–36px` `fit_font` ana başlık, Türkçe `ĞÜŞİÖÇ` tam destekli)** ve **`7px`** kalın ilerleme çubuğu kullanılır; rozet/kart ikonları kutucuk (`▯`) düşmemesi için geometrik PIL vektörleriyle çizilir.
 - **Sıfır Metin Yorgunluğu (0.4s Glanceability Rule):**
   - Sağ kanıt kartları paragraf içermez; tek bakışta okunan **1 büyük metrik + 2 kelimelik alt etiket** ($\le 4$ kelime, `~256×140px`, `Y < 620`) formatındadır.
   - Alt macOS penceresi çok satırlı kod duvarı yerine **tek satırlık ince komut hapı** (`H <= 88px`) olarak sunulur.

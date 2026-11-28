@@ -1443,6 +1443,10 @@ def parse_virality_score(stdout: str):
         return None, {}
     try:
         parsed = json.loads(stdout)
+        if isinstance(parsed.get("virality_evaluation"), dict):
+            val = parsed["virality_evaluation"].get("composite_virality_score")
+            if isinstance(val, (int, float)):
+                return float(val), parsed
         for k in ("composite_score", "virality_score", "score"):
             if isinstance(parsed.get(k), (int, float)):
                 return float(parsed[k]), parsed
@@ -1709,6 +1713,8 @@ def cmd_run(args):
 def cmd_analyze(args):
     """Reverse engineering & video DNA extraction (local file, batch folder, or URL via yt-dlp)."""
     script = SKILLS_ROOT / "video-analyze" / "scripts" / "deconstruct_video.py"
+    if not script.exists():
+        script = WORKSPACE_ROOT / "ai-video-create-skills" / "video-analyze" / "scripts" / "deconstruct_video.py"
 
     if not script.exists():
         print(f"❌ deconstruct_video.py bulunamadı: {script}")
