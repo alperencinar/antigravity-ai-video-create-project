@@ -1,0 +1,54 @@
+{
+  "language": "tr",
+  "brand": {
+    "name": "Otonom Reels Sistemi",
+    "color": "#10B981",
+    "tagline": "Gemini Pro • Antigravity • Google Flow",
+    "pill": "AKTİF"
+  },
+  "creator_mode": false,
+  "tighten_gaps": true,
+  "badges": {
+    "enabled": true
+  },
+  "cta": {
+    "enabled": true,
+    "title": "YORUMA \"FLOW\" YAZ • TAKİBE AL",
+    "subtitle": "Tüm mimari ve kurulum rehberi"
+  },
+  "subtitles": {
+    "enabled": true,
+    "box_free": true,
+    "stroke_width": 4,
+    "drop_shadow_blur": 5,
+    "font_size": 42,
+    "y_center": 1125
+  },
+  "style": {
+    "color_grade": "warm_cinematic",
+    "enable_de_ai": true,
+    "enable_opening_flash": false
+  },
+  "audio": {
+    "sfx_volume": 0.16,
+    "target_lufs": -14.0,
+    "true_peak": -1.5
+  },
+  "framing": {
+    "mode": "standard"
+  },
+  "transitions": {
+    "mode": "auto"
+  },
+  "triggers": {
+    "transitions": {
+      "crt_glitch": ["hata", "tuzak", "zarar", "kayıp", "bug"],
+      "optical_light_leak": ["çözüm", "yapay zeka", "otomatik", "sistem", "kolay"]
+    },
+    "foley_sfx": {
+      "cash_chime": ["para", "maliyet", "fiyat", "api", "ücretsiz", "tasarruf"],
+      "shutter_slr": ["analiz", "rapor", "sahne", "ekran", "kare"],
+      "glitch_zap": ["hata", "tuzak", "halüsinasyon", "çökme"]
+    }
+  }
+}

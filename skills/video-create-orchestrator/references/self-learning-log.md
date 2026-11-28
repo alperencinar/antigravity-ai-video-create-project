@@ -1,0 +1,87 @@
+# 🧠 Autonomous Self-Learning & Production Hardening Log
+
+Bu belge, `video-create-orchestrator` sisteminin canlı üretim koşularında karşılaştığı gerçek hataları, kök nedenlerini ve koda/skill'lere kalıcı olarak işlenmiş kalkanları kaydeder. Her yeni üretimde yeni bir pürüz yakalandığında bu günlük ve ilgili scriptler güncellenir.
+
+---
+
+## Öğrenme #1 — Referans Sahnedeki Nesneleri Metinde Tekrar Tarif Etme (Çift Mikrofon Halüsinasyonu)
+- **Gözlenen Hata (Video 19, Part 2 İlk Deneme):** `KARAKTER_VE_ODA_REFERANSI.png` referans görseli eklendiği hâlde prompt metninde *"rainbow RGB boom-arm condenser mic on left"* tekrar tarif edildi; `Omni 1.2 Flash` görseldeki mikrofonun üstüne ikinci bir RGB mikrofon çizdi.
+- **Kök Neden:** Difüzyon / Omni video modellerinde hem görsel referans hem metinsel nesne tarifi aynı anda verilince çift koşullandırma (double-conditioning) oluşur.
+- **Kalıcı Sistem Kalkanı:**
+  - `generate_prompt.py` (`--scene-ref`) ve `orchestrate.py plan` (`--scene-ref`): Referans sahne görseli verildiğinde oda, kıyafet, mikrofon, piyano, masa gibi nesneler metinde **ASLA tekrar edilmez**.
+  - Bunun yerine yalnızca şu kilit blok yazılır:
+    `VISUAL LOCK: Strictly preserve 100% of every visual detail, subject face, clothing, objects, lighting, and exact camera angle from @<scene_ref> — do NOT add, remove, or duplicate any objects.`
+
+## Öğrenme #2 — `@Me` Avatarının Görsel Açıyı Bozması (Rol Çakışması)
+- **Gözlenen Hata (Video 19, Part 1):** Hem `Me` (`Avatars`) hem `KARAKTER_VE_ODA_REFERANSI.png` (`Images`) görsel referans olarak anıldığında model yüksek açılı masa kadrajından ön açılı kadraja kaydı.
+- **Kök Neden:** Model, avatarın görsel çerçevesi ile sahne referansının açısını harmanlamaya çalıştı.
+- **Kalıcı Sistem Kalkanı:** Keskin **`@` Rol Ayrımı**:
+  - `@<SahneRef>` = %100 Görsel / Yüz / Kıyafet / Oda / Kamera Açısı Kilidi.
+  - `@Me` = **YALNIZCA Ses Klonu (`VOICE CLONE ONLY`)** — *"do NOT override the visual framing or angle of the reference photo."*
+
+## Öğrenme #3 — `Action:` İçinde Türkçe Tırnaklı Metin Geçmesi → Tişörte Yazı Basılması
+- **Gözlenen Hata (Video 19, Part 2 Tekrar):** Promptun `Action:` kısmında `raises index finger on 'İlk adım:'` yazıldığı için `Omni 1.2 Flash` ilk 0.8 saniyede göğüs bölgesine beyaz `"İlk adım:"` yazısı bastı.
+- **Kök Neden:** Video modelleri eylem yönergesindeki tırnaklı kısa başlıkları ekran üstü yazı/tişört baskısı sanabilir.
+- **Kalıcı Sistem Kalkanı:**
+  - `Action:` yönergelerinde tırnak içinde Türkçe replik alıntılanmaz (Türkçe metin yalnızca `Exact verbatim Turkish dialogue: "..."` alanında geçer).
+  - Her Flow promptuna **`STRICTLY NO on-screen text, NO subtitles, NO captions.`** eklenir.
+
+## Öğrenme #4 — Çoklu Prompt Gönderiminde Tarayıcı Alt Ajanı Bağlam Sıkıştırma (Truncation) Hatası
+- **Gözlenen Hata (Video 19, Batch 1 & 2):** Tek `send_message` içinde 2–3 uzun prompt gönderildiğinde tarayıcı alt ajanının bağlam sıkıştırması sonraki promptları kesti (`<truncated 2981 bytes>`).
+- **Kök Neden:** Uzun çok-parçalı tarayıcı komutları tek turda bağlam bütçesini aşar.
+- **Kalıcı Sistem Kalkanı:**
+  - `flow_browser_job.json` (`max_clips_per_browser_turn: 1`) ve `google-flow-browser-protocol.md`: Her `send_message` turunda **EN FAZLA 1 KLİP** ve **kompakt (~550–700 karakter)** prompt gönderilir.
+  - Her klip iner inmez `ffprobe` + `Whisper` + `2.5s` kare görsel QA yapılır; böylece bir klipte sorun varsa sıradaki kliplere kredi harcanmadan anında yakalanır.
+
+## Öğrenme #5 — `Omni 1.2 Flash` 8.04s Sert Süre Limiti & 150–155 WPM Kalibrasyonu
+- **Gözlenen Gerçek (Video 19 Canlı Ölçüm):** Google Flow `Omni 1.2 Flash` klipleri kesin olarak **8.04 saniye** (`720x1280 @ 24fps`) üretiyor.
+- **Kalıcı Sistem Kalkanı:** 19–20 Türkçe kelime + `00:00.00 zero delay` + `150-155 WPM finishing cleanly before 07.5s` kuralı ile 4 parçanın 4'ünde de sıfır kelime kesilmesi (`7.76s–8.02s`) kanıtlandı. Ayrıca 4 parçalı videoda Part 2 ve Part 3'e yanlışlıkla sonsuz döngü tonlaması sızması `generate_prompt.py` içinde düzeltildi (`infinite_loop` köprüsü yalnızca son parçaya uygulanır).
+
+## Öğrenme #6 — Anti-Clutter (Sıfır Metin Yorgunluğu) Minimalist HUD Standardı
+- **Gözlenen Geribildirim:** 265px yüksekliğindeki yoğun üst banner + aynı anda 4 metin dolu kutu izleyicide metin yorgunluğu yaratıyor ve üst-orta kadrajı sıkıştırıyor.
+- **Kalıcı Sistem Kalkanı (`video-edit/SKILL.md`):**
+  - İnce üst başlık hapı (`Y: 130`, `H: 86px`), konuşmacı başının üstünde `>= 100px` boşluk (1.18x zoom'da dahi sıfır temas; `y0 = 0.14 * delta`).
+  - Her sağ kart tek bakışta (0.4s) okunan **1 büyük metrik + 2 kelime** (`<= 4 kelime`), paragraf yok.
+  - Alt terminal en fazla **1 satırlık %100 opak (`alpha=255`) macOS komut hapı** (`H: 86px`, arka plan tişört/yazı sızdırmaz).
+  - Altyazılarda tek kelimelik yetim satır yasağı (`"ve"`, `"ile"` yalnız kalmaz) + **kutusuz (background-free) süzülen tipografi** standardı: altyazı arkasında siyah/yarı-saydam dikdörtgen kutu OLMAZ; bunun yerine kalın siyah dış kontur (`4px stroke`) + yumuşak yayılımlı gölge (`GaussianBlur(5)` drop shadow) kullanılır.
+  - Part 1 kancada yan liste ve alt terminal **KAPALI**; son parçada tüm yan kartlar **KAPALI** (Temiz Kadraj CTA).
+
+## Öğrenme #7 — Part-N Geçmeden Part-(N+1)'e Geçme Yasağı & Fiziksel Akustik VAD
+- **Gözlenen Hata 1 (Kamera Açısı & Oda Kayması):** Bir parça referans fotoğraftaki oda/karakter/kamera açısından saparsa kontrolsüz biçimde sonraki parçaya geçmek hem kredi yakıyor hem tutarsız video üretiyor.
+- **Gözlenen Hata 2 (Whisper 0.00s Yanılsaması):** Video 19 Pass 1'de Whisper ilk kelimeyi `0.00s` raporlasa da fiziksel ses enerjisi `0.19s`'de başladığı için Virality Predictor `Dead Air at Frame 0` uyarısı verdi (`Hook Velocity: 58/100`, kompozit skor `82/100`). Fiziksel 10ms RMS VAD kırpımı + ilk `1.45s` yumuşak dinamik kamera açılımı (`1.24x -> 1.03x`) sonrası skor **`94/100`** (`Hook Velocity: 100/100`, `APV: 102%`) seviyesine sıçradı.
+- **Kalıcı Sistem Kalkanı:**
+  - `orchestrate.py verify-part --clip partN.mp4 --ref scene_ref.jpg`: Arka plan LAB renk/ışık dağılımı, sol/sağ polarite, yatay aynalama tespiti ve fiziksel VAD ses başlangıcını ölçer; sapma varsa `block_next_part: true` (exit code `2`) ve kök neden teşhisi + düzeltme reçetesi döner. Part N geçmeden Part N+1 üretilemez.
+  - Kurgu motoru yalnızca Whisper'a değil, **fiziksel 10ms RMS Acoustic VAD** başlangıç noktasına kilitlenir.
+
+## Öğrenme #8 — Google Flow `generate_video_with_first_frame` vs. `generate_video_with_references` + `@Me` Ayrımı
+- **Gözlenen Gerçek (Video 19 Canlı Akış):** Google Flow'un `generate_video_with_first_frame` (Start Frame) aracı bir avatar (`@Me`) ses klonuyla birlikte kullanılamıyor; yalnızca **`generate_video_with_references` (Reference-to-Video)** hem `KARAKTER_VE_ODA_REFERANSI.png` hem `@Me` ses klonunu tek üretimde birleştirebiliyor.
+- **Kalıcı Sistem Kalkanı:** `generate_prompt.py` ve `google-flow-browser-protocol.md` açıkça `generate_video_with_references` yolunu ve çift ingredient (`Images` + `Avatars`) ekleme sırasını şart koşar.
+
+## Öğrenme #9 — Yatay Masa Aynalanması, İkinci Klavye Halüsinasyonu & Kompakt (~900 Karakter) Prompt Disiplini
+- **Gözlenen Hata (Video 19, Part 2 İlk Deneme & Part 4 İlk Deneme):**
+  1. Part 2 ilk denemesinde üst oda aynı kalırken alt masa sağ alttan sol alta yatay aynalandı.
+  2. Part 4 ilk denemesinde promptun 1.450+ karaktere şişmesi, `"pointing downward toward the comments section"` pozu ve diyalog öncesi tırnaklı `"Çünkü--"` bloku yüzünden sağ omuz arkasında ikinci bir klavye/piyano belirdi, koyu mat duvar bej duvara döndü ve yüzer LED raflar metal ayaklı raflara dönüştü (`10.8/100`).
+- **Kalıcı Sistem Kalkanı:**
+  - Promptlar **~850–950 karakter** bandında kompakt tutulur; diyalog öncesi gereksiz tırnaklı Türkçe alıntılar ve kadraj bozan uç jest tarifleri yasaklanır.
+  - `verify-part` içinde sol/sağ LAB korelasyonu + polarite yönü + alt-%30 aynalama tespiti (`LAYOUT_MIRRORED`) aktiftir.
+
+## Öğrenme #10 — Kamera Açısı İstisnası (Kullanıcı Onaylı Kural: Açı Değişebilir, Oda/Eşya/Karakter %100 Aynı Kalmalı)
+- **Kullanıcı Kuralı:** *"Kamera açısı aynı olmasa da olur ama backgrounddaki oda detayları, eşya detayları, referans karakter kesinlikle aynı olmalı!"*
+- **Gözlenen Kanıt (Video 19 Part 3 & Part 4 Tekrar #1):** Part 3 (hafif yakın çapraz) ve Part 4 Tekrar #1 (samimi göz hizası CTA yakın planı) farklı kamera açılarında olmasına karşın arka plandaki mat koyu duvar, Yamaha piyano, tek RGB mikrofon, LED'li yüzer raflar, sağ alt masa/klavye/mouse, Nike tişört logosu ve karakter birebir aynıdır — Reels akışında görsel tempo (pattern interrupt) açısından dahi üstündür.
+- **Kalıcı Sistem Kalkanı (`orchestrate.py verify-part --camera-lock flexible`):**
+  - Varsayılan mod **`--camera-lock flexible`**'dır: bakış açısından bağımsız sol/sağ arka plan LAB dağılımı (`>= 0.72`) + arka plan HSV yüzey korelasyonu (`>= 0.50`) + oda ışık polaritesi (`>= 0.65`) + yatay aynalama kontrolü ölçülür (`min_fidelity = 72.0`).
+  - Sabit tripod gerektiren özel projeler için `--camera-lock strict` seçeneği korunur.
+  - Zorunlu **obje-obje fark denetimi** (`OBJECT-BY-OBJECT DIFF`) ile referans fotoğrafta olmayan tek bir ekstra eşya/raf/monitör/hoparlör görülürse anında reddedilir.
+
+## Öğrenme #11 — Gevşek Renk-Histogram Kapısı Sahte Geçer Hatası (Part 4 Marshall Hoparlör / Monitör / 3 Raf Halüsinasyonu)
+- **Gözlenen Hata (Video 19, Part 4 Tekrar #1):**
+  1. Prompt içinde `"dark wall, floating LED shelves"` kelimeleri geçtiği için `Omni 1.2 Flash` referans odadaki 2 sade raf + boş krem duvar yerine kendi stok hafızasından **3 katlı raf + Marshall hoparlör + dikey kitaplar + ikinci ahşap L-masa + bilgisayar monitörü + ses kartı + tavan kartonpiyeri** uydurdu!
+  2. `verify-part --camera-lock flexible` ilk sürümünde `bg_hsv_corr` (`0.084`!) kontrol dışı bırakıldığı ve `min_lr_lab = 0.48` / `min_fidelity = 55.0` fazla gevşek tutulduğu için bu halüsinasyonlu oda `67.3/100` ile **sahte geçer (false positive)** aldı!
+  3. Gözle QA sırasında "sol duvar koyu, sağda LED raf var" gibi genel benzerliğe aldanıldı; referansla **obje-obje fark listesi** çıkarılmadı.
+- **Kalıcı Sistem Kalkanı:**
+  - `verify-part --camera-lock flexible` kalibrasyonu sıkılaştırıldı: `bg_hsv_corr >= 0.50` ZORUNLU, `avg_lr_lab >= 0.72` ZORUNLU, `bg_lab >= 0.68`, `polarity >= 0.65`, `min_fidelity = 72.0`. Canlı veri doğrulaması:
+    - Gerçek aynı oda klipleri: `part1` (`93.9`), `part2` (`94.6`), farklı/yakın açılı `part3` (`81.0`) → **TÜMÜ GEÇER** ✅
+    - Halüsinasyonlu stüdyo (`part4`, `bg_hsv=0.084`, `avg_lr_lab=0.621`): **`52.0/100` → OTOMATİK ENGELLENİR (exit 2)** ⛔
+  - **Sıfır Oda-Kelimesi Kuralı:** Referans sahne fotoğrafı varken promptta `"dark wall"`, `"floating LED shelves"`, `"wooden desk"` gibi oda unsurlarının **adını bile anma** (Part 1 `93.9` ve Part 2 `94.6` bunu anmadığı için kusursuz kopyaladı!).
+  - **Zorunlu Obje-Obje Fark QA:** Her klibin 8 saniyelik contact sheet'i (`fps=1,tile=4x2`) referans fotoğrafla yan yana açılarak referansta olmayan ekstra her obje kontrol edilir; 1 tane bile uydurma eşya varsa reddedilir.
+

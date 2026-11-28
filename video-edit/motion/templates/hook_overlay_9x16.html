@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=1080, height=1920">
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+  <title>Hook Overlay 9:16</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 1080px;
+      height: 1920px;
+      margin: 0;
+      background: transparent;
+      overflow: hidden;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    #root {
+      width: 1080px;
+      height: 1920px;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+      padding-top: 220px;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      background: rgba(255, 255, 255, 0.15);
+      backdrop-filter: blur(20px);
+      border: 1px solid rgba(255, 255, 255, 0.3);
+      padding: 14px 28px;
+      border-radius: 9999px;
+      color: #FFFFFF;
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.4);
+    }
+
+    .badge-dot {
+      width: 14px;
+      height: 14px;
+      background: #EF4444;
+      border-radius: 50%;
+      box-shadow: 0 0 15px #EF4444;
+    }
+
+    .hook-title-box {
+      margin-top: 36px;
+      max-width: 960px;
+      text-align: center;
+      padding: 0 20px;
+    }
+
+    .hook-title {
+      font-size: 76px;
+      font-weight: 900;
+      line-height: 1.15;
+      color: #FFFFFF;
+      text-transform: uppercase;
+      text-shadow: 0 6px 30px rgba(0, 0, 0, 0.85);
+      background: linear-gradient(180deg, #FFFFFF 0%, #E2E8F0 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+
+    .highlight {
+      background: linear-gradient(135deg, #FACC15 0%, #F59E0B 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      filter: drop-shadow(0 4px 20px rgba(245, 158, 11, 0.6));
+    }
+  </style>
+</head>
+<body>
+  <div
+    id="root"
+    data-composition-id="main"
+    data-start="0"
+    data-duration="3.5"
+    data-width="1080"
+    data-height="1920"
+  >
+    <div class="badge" id="hook-badge">
+      <span class="badge-dot"></span>
+      <span id="badge-text">GÜNCELLENDİ 2026</span>
+    </div>
+
+    <div class="hook-title-box" id="hook-box">
+      <h1 class="hook-title" id="title-text">
+        Bu Yapay Zeka Aracı <span class="highlight">Tüm Sektörü</span> Değiştirecek!
+      </h1>
+    </div>
+  </div>
+
+  <script>
+    window.__timelines = window.__timelines || {};
+    const tl = gsap.timeline({ paused: true });
+
+    tl.from("#hook-badge", { opacity: 0, y: -40, duration: 0.5, ease: "power3.out" }, 0.1);
+    tl.from("#hook-box", { opacity: 0, scale: 0.9, duration: 0.6, ease: "back.out(1.7)" }, 0.25);
+
+    window.__timelines["main"] = tl;
+  </script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+{
+  "name": "video-edit",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Optional Node/HyperFrames tooling for UI motion-graphics rendering alongside Universal Viral Engine",
+  "scripts": {
+    "render:motion": "npx hyperframes render",
+    "dev:studio": "npx hyperframes dev",
+    "storage:scan": "python3 tools/storage_cleaner.py --scan",
+    "storage:clean": "python3 tools/storage_cleaner.py --clean-temp"
+  },
+  "dependencies": {
+    "html2canvas": "^1.4.1",
+    "hyperframes": "latest"
+  }
+}

@@ -1,0 +1,148 @@
+---
+name: ai-video-prompt-generator
+version: 2.8.0
+description: |
+  Universal AI video prompt generator, continuity storyboard designer, and rhetorical pivot script architect for Google Flow (Omni 1.2 Flash / Veo 3.1 - Lite), Higgsfield AI (Seedance / Kling / Speak), and Sora.
+  Generates production-ready 2-part to 4-part (8-10 seconds per clip) video prompts AND structured `prompts.json` manifests (with optional `--blueprint` DNA inheritance from `/video-analyze`), rhetorical pivot questions ("Peki çözüm ne?"), conversational 150 WPM pacing (18-24 words per clip), 00:00 Zero Dead Air directives, and seamless infinite loops for ANY niche.
+  Use when: "generate video prompt", "create ad prompt for my product", "prompt for google flow", "omni 1.2 flash prompt", "veo 3.1 video prompt", "gemini omni video prompt", "higgsfield video prompt", "mobile app commercial prompt", "multi-part video prompt", "write AI video script", "infinite loop video prompt", "viral loop prompt", "universal prompt".
+argument-hint: "[product-name] [--product-type <type>] [--value-prop <text>] [--parts 1|2|3|4] [--blueprint <blueprint.json>] [--provider google_flow_browser|higgsfield_cli] [--flow-model 'Omni 1.2 Flash'] [--flow-ingredient <name>] [--hook-type <type>] [--infinite-loop]"
+allowed-tools: Bash, view_file, write_to_file
+---
+
+# AI Video Prompt Generator (Evrensel Çok Parçalı, Blueprint Uyumlu & Manifest Üreten Mimari v2.8)
+
+Herhangi bir ürün (SaaS, mobil uygulama, fiziksel e-ticaret, fintech, eğitim veya otomotiv) için **Google Flow (`Omni 1.2 Flash` / `Veo 3.1 - Lite`)**, **Higgsfield AI (`seedance_2_0`, `kling`, `speak`)** ve **OpenAI Sora** modellerinin **8 - 10 saniyelik tek üretim kuralına** tam uyumlu senaryolar, görsel süreklilik çapaları, **Kurgu Motoru Uyumlu Retorik Pivot Köprüleri** ve doğrudan `/video-create-orchestrator` tarafından tüketilen yapısal **`prompts.json` manifesti** derleyen otonom prompt mühendisliği skilidir.
+
+> **Önemli Model Güncellemesi (Kasım 2026):** Google Flow varsayılan video modeli artık **`Omni 1.2 Flash`**'tır (`Omni 1.1 Flash`, `Veo 3.1 Fast/Quality` 5 Aralık 2026 itibarıyla kaldırılıyor; yedek model olarak `Veo 3.1 - Lite` mevcuttur). `--output .../prompts.md` verildiğinde aynı klasöre otomatik olarak `prompts.json` manifesti yazılır ve `--blueprint <blueprint.json>` ile `/video-analyze` çıktısından ritim/süre doğrudan miras alınabilir.
+
+---
+
+## ⚡ Kritik Entegrasyon Kuralı: Part 1 Retorik Pivot Köprüsü
+
+Universal Viral Engine'in (`SemanticDirector`) kusursuz optik ışık patlaması ve whip-pan geçişi yapabilmesi için, **Part 1 repliğinin son cümlesi mutlaka bir Retorik Soru veya Merak Köprüsüyle bitmelidir**:
+
+### Örnek Retorik Pivot Kalıpları:
+- **Türkçe:** *"Peki çözüm ne?", "Peki ne yapmalı?", "Ama asıl sır nerede?", "Peki gerçek fırsat nerede?", "Nasıl mı?"*
+- **İngilizce:** *"So what's the actual fix?", "Here is the real trick:", "How do you avoid this?", "Why does this happen?"*
+
+Bu soru sorulduğu anda:
+1. Whisper transkripti `PIVOT` tetikleyicisini algılar.
+2. `OpticalTransitionEngine` tam bu kelimenin bitiminde 8 karelik 45° mor/kehribar ışık patlamasını ve 50 Hz sub-bass darbesini ateşler.
+3. Part 2'nin ilk saniyesinde çözüm veya ürün ekranı (Payoff) izleyicinin gözünün önüne gelir.
+
+---
+
+## 🏛️ Evrensel Sektörel Şablonlar (Universal Niches)
+
+Motor her sektöre adapte olabilir:
+1. **SaaS & Web Uygulamaları:** Zaman kaybı, Excel karmaşası, manuel operasyon yorgunluğu -> Otomasyon çözümü.
+2. **Mobil Uygulamalar (Fintech / Fitness / Lifestyle):** Karmaşık süreçler, unutulan abonelikler, plansız antrenmanlar -> Tek tıkla asistan.
+3. **E-Ticaret & Fiziksel Ürünler:** Kalitesiz taklitler, geç kargo, yüksek fiyatlar -> Ergonomik / premium ürün deneyimi.
+4. **Otomotiv & Araç İlanları:** Şasi kaynağı, km düşürme, gizlenen hasarlar -> Yapay zeka ekspertiz ve değerleme.
+5. **Kişisel Marka & Eğitim / Koçluk:** Yanlış bilinen mitler, para kaybettiren tavsiyeler -> Kanıtlanmış strateji.
+
+---
+
+## 🎣 4 Kazandıran Kanca Arketipi (Hook Archetypes)
+1. **Aykırı / Ezber Bozan (Contrarian):** 'Herkes gibi çalışmayı bırakın, çünkü bu yöntem zamanınızı çöpe atıyor.'
+2. **Spesifik Sayısal Çıktı (Numerical Specificity):** 'Günde 2 saatinizi alan bu işi 15 saniyede bitirmenin yolu...'
+3. **Açık Merak Boşluğu (Curiosity Gap):** 'Büyük şirketlerin çalışanlarına asla söylemediği o gizli kural...'
+4. **Organik POV / Gerçekçilik (POV Realism):** 'POV: Projeyi teslim etmene 1 saat kaldı ve tüm veriler silindi...'
+
+---
+
+## 🔄 Kusursuz Sonsuz Döngü Mimarisi (Seamless Infinite Loop)
+
+Kısa videolarda **Ortalama İzlenme Yüzdesini (APV) %115 - %145** bandına çıkaran 3 ayaklı döngü:
+
+```
+[Part 2 Kapanışı (16-19s)]                                   [Part 1 Açılışı (00:00.00)]
+"Peki bundan nasıl kaçınırsınız?" ───(DÖNGÜ KÖPRÜSÜ)───> "İlk kural: Asla güvenmeyin! Çünkü..."
+             ▲                                                                │
+             └───────────────── Algoritmik Döngü (APV > %115) ────────────────┘
+```
+
+1. **Sentaktik / Lirik Ulama (Linguistic Loop Bridge):** Son cümle başa dönecek bir soru, ikilem veya neden bağlacıyla (`"Çünkü işte bu yüzden--"`) biter.
+2. **Optik Duruş Sıfırlama (SSIM >= 0.85 Posture Reset):** Son 1.5 saniyede konuşmacı merkeze nötr bakar.
+3. **Akustik Dikiş (30ms Anti-Pop):** Dijital klik olmadan Frame-0 sub-bass darbesine bağlanır.
+4. **İşitsel Bağlam Zincirleme & Askıda Tonlama (Audio Context Chaining & Suspended Intonation):**
+   - Yapay zeka ses motorlarının cümle sonunda perdeyi düşürüp (falling intonation) bitiş tonlamasına geçmesini engeller.
+   - Son cümlenin noktası kaldırılıp `--` konur. Part 1'in ilk cümlesi son parçaya bağlam olarak enjekte edilir:  
+     `CRITICAL AUDIO CONTEXT & INTONATION RULE: This clip forms an INFINITE LOOP. The final words "[WORDS]--" DO NOT END THE SENTENCE. They are directly connected to Part 1 opening line: "[PART1_LINE]". Vocal Cadence: On "[WORDS]", DO NOT DROP PITCH. Maintain a rising, suspended comma intonation with anticipation.`
+5. **Klon Ses Kilidi, `@` Rol Ayrımı & Kamera Açısı İstisnası (Strict `@` Visual vs. Voice-Only Separation):**
+   - **Sıfır Görsel Tekrar & Kompakt Prompt Yasası:** Google Flow'da `generate_video_with_references` ile referans karakter+oda görseli (`@KARAKTER_VE_ODA_REFERANSI.png` vb.) kullanıldığında oda, mikrofon, tişört, piyano veya masa detayları prompt metninde **ASLA uzun uzun tekrar tarif edilmez** (çift mikrofon/ikinci klavye halüsinasyonu yaratır; prompt ~850–950 karakter kompakt tutulur).
+   - **Kamera Açısı İstisnası:** Parçalar arasında kamera açısı/yakınlık (ör. geniş çapraz masa → yakın plan CTA) değişebilir; **ANCAK arka plandaki oda detayları, eşyalar (aynalama/çift obje yok) ve referans karakter/kıyafet kesinlikle %100 aynı kalmalıdır!**
+   - **Yalnızca Ses Klonu (`--voice-clone "@Me"`):** `@Me` avatarı yalnızca ses tınısı ve seslendirme klonu (**VOICE CLONE ONLY**) için etiketlenir; oda, eşya veya kıyafet detaylarını `@<SahneRef>` belirler (`generate_video_with_first_frame` `@Me` ile birleştirilemez, daima `generate_video_with_references` kullanılır).
+
+---
+
+---
+
+## 🗣️ Fonetik Telaffuz Çapası (Phonetic Pronunciation Guard)
+
+Yapay zeka ses ve video modellerinin (Veo, Omni, Sora) Türkçe konuşurken yabancı teknik terimleri yerel olmayan tuhaf telaffuzlarla ("Enterprise" yerine "antiprays", "UAT" yerine "uat") okumasını engellemek için prompt içine **zorunlu fonetik kılavuzlama** eklenir:
+
+```
+PRONUNCIATION & ACCENT DIRECTIVE:
+1. Speak in natural, charismatic Turkish with authoritative tone.
+2. For English/Technical terms, switch seamlessly to a native Silicon Valley tech accent:
+   - 'Enterprise' -> clearly pronounced as [ˈɛntərˌpraɪz] (NOT antiprays).
+   - 'UAT' -> pronounced phonetically as 'YU-AY-TEE' (NOT uat).
+   - 'PRD' -> pronounced as 'PEE-AR-DEE'.
+   - 'OpenDesign' -> pronounced as 'Open-Design'.
+```
+
+---
+
+## 👁️ Doğal İnsan Fizyolojisi & Organik Mikro-Jestler (Anti-Robot Directives)
+
+Yapay zeka karakterinin "donuk/mumya gibi" kalmasını ve sentetik yapaylığın izleyici tarafından hemen fark edilmesini engellemek için prompt gövdesine eklenen fizyoloji kuralları:
+
+1. **Doğal Göz Kırpması:** `The speaker blinks naturally every 2-4 seconds with micro-saccades and realistic eyelid dynamics.`
+2. **Prop & Mikrofon Kararlılığı:** `The speaker firmly holds the handheld novelty microphone/prop with organic finger pressure; zero drifting, zero hand morphing, zero slipping.`
+3. **Canlı İfade & Baş Hareketleri:** `Organic conversational micro-head damping, subtle eyebrow emphasis on keywords, maintaining direct authoritative eye contact with the camera.`
+
+---
+
+## 🎯 Üretim Kuralları (Constraints)
+
+1. **Parça Süresi (8 - 10 Saniye):** Her klip bağımsız 8 - 10s olarak kurgulanır.
+2. **150 WPM Kalibrasyonu:** Her klip için tam **18 ila 24 kelime** seslendirme.
+3. **00:00 Anlık Eylem Direktifi:**
+   `Action and dialogue start immediately at 00:00.00 with zero pause or delay. Speaker begins speaking in first 0.05s. Native audio includes opening whoosh and deep 50Hz sub-bass impact at frame 0.`
+4. **Süreklilik Çapaları:** Karakter yüzü, kıyafeti, mekan ışığı promptlarda sabitlenir.
+
+---
+
+## 🚀 Çalıştırma (CLI)
+
+### 1. Herhangi bir SaaS veya Web Ürünü İçin:
+```bash
+python3 "$SKILL_ROOT/scripts/generate_prompt.py" \
+  --product-name "DocuMind" \
+  --product-type "saas_web" \
+  --value-prop "PDF sözleşmelerdeki gizli riskleri saniyeler içinde bulan yapay zeka" \
+  --parts 2 \
+  --infinite-loop \
+  --loop-archetype "syntactic_question"
+```
+
+### 2. Kişisel Marka & İçerik Üreticisi (Influencer / Creator):
+```bash
+python3 "$SKILL_ROOT/scripts/generate_prompt.py" \
+  --product-name "ZenithCreator" \
+  --product-type "influencer_creator" \
+  --value-prop "Kişisel marka ile 90 günde 100k takipçi ve pasif gelir sistemi" \
+  --format "fake_podcast" \
+  --parts 2 \
+  --infinite-loop
+
+# Özel Replik ile Üretim:
+python3 "$SKILL_ROOT/scripts/generate_prompt.py" \
+  --product-name "CreatorPro" \
+  --product-type "influencer_creator" \
+  --value-prop "İçerik üreticileri için finansal özgürlük" \
+  --hook-text "Sosyal medyada 1 milyon izlenip hala beş parasız kalanlardansanız bu videoyu iyi dinleyin." \
+  --custom-p1 "Sosyal medyada 1 milyon izlenip hala beş parasız kalanlardansanız bu videoyu iyi dinleyin. Çünkü izlenme değil sistem para kazandırır. Peki çözüm ne?" \
+  --custom-p2 "Profilimdeki 3 adımlı gelir modelini uygulayarak ilk günden kazanmaya başlayabilirsiniz. Peki siz neyi bekliyorsunuz?"
+```
