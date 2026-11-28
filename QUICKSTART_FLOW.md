@@ -23,7 +23,7 @@ cd antigravity-ai-video-create-project
 chmod +x scripts/setup.sh
 ./scripts/setup.sh
 ```
-Bu komut `video-edit/.venv` ortamını kurar, Playwright Chromium'u indirir, **8 otonom skilli (`video-create-goal` dahil)** Antigravity'ye (`~/.gemini/config/skills/`) otomatik bağlar ve testleri doğrular.
+Bu komut `video-edit/.venv` ortamını kurar, Playwright Chromium'u indirir, **7 otonom skilli (`video-create-goal` dahil)** Antigravity'ye (`~/.gemini/config/skills/`) otomatik bağlar ve testleri doğrular.
 
 ---
 
@@ -58,7 +58,7 @@ Kendi yüzün ve odanla tutarlı videolar üretmek için Google Flow'a 1 kez şu
 /goal Hazırladığımız workspace profiline göre [KONUN / ÜRÜNÜN] hakkında ilk 2 saniyede
 izleyiciyi yakalayan, sonsuz döngülü 4 parçalık (30 sn) viral Instagram Reels üret.
 Her parçayı verify-part kapısından geçir, halüsinasyon varsa en fazla 2 kez yenile,
-kutusuz altyazı + De-AI + >= 90/100 virallik puanıyla teslim et.
+kutusuz altyazı + >= 90/100 virallik puanıyla teslim et.
 ```
 
 ---

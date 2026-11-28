@@ -60,7 +60,7 @@ if [[ "$SKIP_BROWSER" == "false" ]]; then
   "$VENV_DIR/bin/python" -m playwright install chromium
 fi
 
-# 3. Symlink all 8 core skills into Antigravity (~/.gemini/config/skills/)
+# 3. Symlink all 7 core skills into Antigravity (~/.gemini/config/skills/)
 mkdir -p "$AGY_SKILLS_DIR"
 CORE_SKILLS=(
   video-create-goal
@@ -69,7 +69,6 @@ CORE_SKILLS=(
   video-script-architect
   ai-video-prompt-generator
   video-edit
-  video-de-ai
   video-virality-predictor
 )
 

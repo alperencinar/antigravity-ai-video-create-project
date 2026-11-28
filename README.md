@@ -49,7 +49,7 @@ chmod +x scripts/setup.sh
 `setup.sh` betiği otomatik olarak:
 1. `python3`, `ffmpeg` ve `ffprobe` kurulumlarını doğrular,
 2. `video-edit/.venv` sanal ortamını kurup tüm Python paketlerini (`openai-whisper`, `opencv-python`, `pillow`, `librosa`, `matplotlib`, `playwright`, `edge-tts`, `pytest` vb.) ve **Playwright Chromium** tarayıcısını yükler,
-3. `skills/` altındaki **8 otonom skilli** Antigravity'ye (`~/.gemini/config/skills/`) sembolik bağ (symlink) ile ekler *(isteğe bağlı `--claude` bayrağıyla `~/.claude/skills/` altına da bağlar)*,
+3. `skills/` altındaki **7 otonom skilli** Antigravity'ye (`~/.gemini/config/skills/`) sembolik bağ (symlink) ile ekler *(isteğe bağlı `--claude` bayrağıyla `~/.claude/skills/` altına da bağlar)*,
 4. Otomatik `pytest` testiyle sistemin eksiksiz çalıştığını doğrular.
 
 ### 2. Antigravity'de `/video-create-goal` ile Sistemi Kendine Göre Ayarla!
@@ -75,7 +75,7 @@ flowchart TD
     B --> C["3. AI Sahne Üretimi (Google Flow / Higgsfield)<br/>Antigravity Browser Agent (ilk seferde Gemini Pro girişi)<br/>@SahneRef (görsel kilit) + @Me (yalnızca ses klonu)"]
     C --> D{"4. Sert Parça Süreklilik Kapısı<br/>(orchestrate.py verify-part)<br/>Oda/Eşya/Karakter >= 72 & HSV >= 0.50"}
     D -->|"Halüsinasyon / Aynalama!"| C
-    D -->|"Geçti (Part N Kilitli)"| E["5. Otonom Kurgu (Universal Viral Engine v6.4)<br/>10ms Fiziksel VAD • Kutusuz 4px Konturlu Altyazı<br/>-50ms Studio Foley • EBU R128 (-14 LUFS) • De-AI"]
+    D -->|"Geçti (Part N Kilitli)"| E["5. Otonom Kurgu (Universal Viral Engine v6.4)<br/>10ms Fiziksel VAD • Kutusuz 4px Konturlu Altyazı<br/>-50ms Studio Foley • EBU R128 (-14 LUFS)"]
     E --> F{"6. Virallik & Yayın Kapısı<br/>(/video-virality-predictor)<br/>Skor >= 90/100 + Safe-Zone 0 Risk"}
     F -->|"Skor < 90"| E
     F -->|"Skor >= 90"| DONE["🚀 Yayına Hazır 9:16 Master Reels"]
@@ -83,7 +83,7 @@ flowchart TD
 
 ---
 
-## 🧩 Dahil Edilen 8 Otonom Skill
+## 🧩 Dahil Edilen 7 Otonom Skill
 
 | Skill | Klasör | Görevi |
 | :--- | :--- | :--- |
@@ -93,7 +93,6 @@ flowchart TD
 | **`video-script-architect`** | `skills/video-script-architect/` | Yüksek izlenme tutma (retention), retorik pivot soruları ve sonsuz döngü köprüleriyle senaryo mimarisi kurar. |
 | **`ai-video-prompt-generator`** | `skills/ai-video-prompt-generator/` | `Omni 1.2 Flash` (8s) ve Higgsfield için 18–24 kelimelik, `00:00` ölü-boşluksuz, `--scene-ref` çift-etiketli `prompts.md` + `prompts.json` üretir. |
 | **`video-edit`** | `skills/video-edit/` | `UniversalViralEngine v6.4` kurgu standartları: 10ms fiziksel VAD, kutusuz (`4px` kontur + gölge) altyazı, Anti-Clutter HUD, `-50ms` Foley SFX, `-14 LUFS`. |
-| **`video-de-ai`** | `skills/video-de-ai/` | C2PA / XMP / SynthID / SEI NAL Type 6 adli tıp temizliği ve analog sensör foton greni sterilizasyonu. |
 | **`video-virality-predictor`** | `skills/video-virality-predictor/` | Final videoyu Hook Velocity, Pacing, EBU R128, Infinite Loop SSIM ve Safe-Zone yönünden puanlar (`>= 90/100` kapısı). |
 
 ---
@@ -111,7 +110,7 @@ Bu sistem gerçek viral Reels üretimlerinde yakalanan hatalarla sertleştirilmi
 3. **Kutusuz Süzülen Altyazı & Anti-Clutter HUD:**
    - Whisper altyazılarının arkasında dikdörtgen kutu kullanılmaz; bunun yerine `4px` kalın siyah kontur + `GaussianBlur(5)` yumuşak gölge ile temiz tipografi uygulanır *(Playwright Chromium kurulu değilse yerel Pillow yedeği otomatik çalışır)*.
    - Part 1 kancada yan kartlar ve alt terminal kapalıdır; son parçada Temiz Kadraj CTA sunulur.
-4. **Fiziksel 10ms RMS VAD + De-AI + `>= 90/100` Kapısı:**
+4. **Fiziksel 10ms RMS VAD + `>= 90/100` Kapısı:**
    - Whisper `0.00s` raporlasa bile fiziksel ses dalgasındaki ilk `150–300ms` sessizlik kesilir (`Hook Velocity: 100/100`).
 
 ---
@@ -153,10 +152,10 @@ python3 skills/video-create-orchestrator/scripts/orchestrate.py run \
 ```text
 antigravity-ai-video-create-project/
 ├── QUICKSTART_FLOW.md           # "FLOW" yazanlar için 5 adımlık başlangıç rehberi
-├── scripts/setup.sh             # Tek komutluk kurulum + Chromium + 8 skill symlink
-├── skills/                      # 8 otonom AI video üretim skilli (video-create-goal dahil)
-├── video-edit/                  # Universal Viral Engine v6.4 (Python + FFmpeg + Whisper + De-AI)
-│   ├── core/                    # Kurgu, De-AI, VAD, Foley, Optik FX, Timeline motorları
+├── scripts/setup.sh             # Tek komutluk kurulum + Chromium + 7 skill symlink
+├── skills/                      # 7 otonom AI video üretim skilli (video-create-goal dahil)
+├── video-edit/                  # Universal Viral Engine v6.4 (Python + FFmpeg + Whisper)
+│   ├── core/                    # Kurgu, VAD, Foley, Optik FX, Timeline motorları
 │   ├── static/sfx/              # 11 adet telifsiz Studio Foley ses efekti (.wav)
 │   └── tests/                   # 60+ otomatik birim & regresyon testi (pytest)
 ├── examples/sample-creator-reel/# Temiz örnek proje şablonu (video_config.json + script.txt)

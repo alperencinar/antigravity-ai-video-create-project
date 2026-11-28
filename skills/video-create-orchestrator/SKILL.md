@@ -6,7 +6,7 @@ description: |
   Follows the "Ask Only What's Missing, Own Everything Else" protocol: autonomously orchestrates reference video deconstruction (/video-analyze), multi-part 8-10s prompt + prompts.json + video_config.json compilation (/ai-video-prompt-generator), Stage 2 AI video generation via Antigravity Browser Agent on Google Flow (Omni 1.2 Flash / Veo 3.1 - Lite, zero Veo API bill) OR Higgsfield CLI, automatic clip ingestion (ingest), Dual-Engine Post-Production (Universal Viral Engine v6.4 for talking-head/UGC vs. HyperFrames/Remotion for UI/motion), and mandatory >= 90/100 virality & De-AI auditing (/video-virality-predictor).
   Pauses to ask the user ONLY for genuinely missing inputs (ambiguous brief, required local media/screen recording, one-time Google Flow login/CAPTCHA in the browser pane, or credit-spend confirmation before generation).
   Use when: "create marketing video", "video production workflow", "orchestrate video creation", "yeni video yapalım", "otomatik reels üret", "videoları birleştir", "google flow ile video üret", "gemini omni video kurgusu", "viral video pipeline", "universal video orchestrator", "video pipeline", "otomatik video üretimi", "rakip reels uyarla".
-  Directs subskills: /video-analyze, /video-script-architect, /ai-video-prompt-generator, /video-edit, /hyperframes, /video-de-ai, and /video-virality-predictor.
+  Directs subskills: /video-analyze, /video-script-architect, /ai-video-prompt-generator, /video-edit, /hyperframes, and /video-virality-predictor.
 argument-hint: "[status | next | analyze | plan | generate | ingest | check-raw | assemble | audit | run] [--dir <path>] [--url <url>] [--provider google_flow_browser|higgsfield_cli] [--engine auto|viral_engine|hyperframes]"
 allowed-tools: Bash, view_file, write_to_file
 ---
@@ -77,7 +77,7 @@ Tarayıcı beklemeden, başıboş `/goal` kampanyaları veya Kling / Seedance / 
 
 | Video Türü | Seçilecek Motor | Neden? |
 | :--- | :--- | :--- |
-| Konuşan karakter, AI avatar (Omni 1.2 Flash / Veo), UGC, fake podcast, sokak röportajı | **`UniversalViralEngine v6.4` (`/video-edit`)** | Whisper kelime sınırlarına kilitli Auto-VAD (`<50ms`), `SmartGapCompressor`, `-50ms` Foley pre-roll, EBU R128 (`-14 LUFS`) ve `video-de-ai` ile en yüksek ses-ritim kararlılığı. |
+| Konuşan karakter, AI avatar (Omni 1.2 Flash / Veo), UGC, fake podcast, sokak röportajı | **`UniversalViralEngine v6.4` (`/video-edit`)** | Whisper kelime sınırlarına kilitli Auto-VAD (`<50ms`), `SmartGapCompressor`, `-50ms` Foley pre-roll ve EBU R128 (`-14 LUFS`) ile en yüksek ses-ritim kararlılığı. |
 | Mobil uygulama UI vitrini, SaaS ekran demosu, faceless motion, rakip motion grafik uyarlaması | **`HyperFrames` (`/hyperframes`)** *(repo `video-edit/package.json` içinde kurulu)* | Derlemesiz HTML/CSS/GSAP katmanları, 450+ hazır bileşen ve `npx hyperframes diff` ile piksel hassasiyetinde görsel QA. |
 | Kendi React / React Native (Expo) uygulamasının gerçek bileşenlerini birebir videoya taşıma | **`Remotion` (`/remotion-best-practices`)** | Uygulamanın gerçek tasarım sistemi ve bileşenlerini doğrudan video karesi olarak render etme gücü. |
 
