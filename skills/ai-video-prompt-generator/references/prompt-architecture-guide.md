@@ -60,7 +60,7 @@ Kısa dikey videolarda izleyicinin videoyu fark etmeden ikinci kez izlemesini sa
 3. **Akustik Dikiş (30ms Anti-Pop Audio Ramp):**
    - Ses miksi son 30ms'de sıfır geçişli yumuşak rampa ile biter; video başa sardığı anda Frame-0 sub-bass darbesine dijital patlama/klik olmadan dikişsiz bağlanır.
 4. **İşitsel Bağlam Zincirleme & Askıda Kalan Tonlama (Audio Context Chaining & Suspended Intonation):**
-   - **Neden Gerekli:** Yapay zeka ses/video modelleri (Google Flow, Gemini Omni, Veo, ElevenLabs), metnin sonuna geldiğinde düşen tonlama (falling intonation / full-stop cadence) uygulayarak "video bitti" tonlamasına geçer.
+   - **Neden Gerekli:** Yapay zeka ses/video modelleri (Google Flow, Gemini Omni, Veo, Gemini TTS), metnin sonuna geldiğinde düşen tonlama (falling intonation / full-stop cadence) uygulayarak "video bitti" tonlamasına geçer.
    - **Çözüm:**
      - Son parçadaki son cümlenin noktası kaldırılır, yerine `--` konur.
      - Modele Part 1'in ilk cümlesi bağlam olarak verilir:
@@ -74,9 +74,9 @@ Kısa dikey videolarda izleyicinin videoyu fark etmeden ikinci kez izlemesini sa
 
 ---
 
-## 4. 30 Noktalı Tutundurma & Mikro-Kanca Mimarisi (30-Point Retention Engine Entegrasyonu)
+## 4. 40 Noktalı Tutundurma & Mikro-Kanca Mimarisi (40-Point Retention Engine Entegrasyonu)
 
-Her yeni senaryo ve çok parçalı prompt üretiminde (`ai-video-prompt-generator`), izleyici kaybını sıfırlamak için 30 teknikten **4 zorunlu istasyon** seçilip prompt yapısına kilitlenmelidir:
+Her yeni senaryo ve çok parçalı prompt üretiminde (`ai-video-prompt-generator`), izleyici kaybını sıfırlamak için 40 teknikten **4 zorunlu istasyon** (+ hook sonrası `#39` merak tırmandırması & `#40` orta-video etkileşim kesmesi) seçilip prompt yapısına kilitlenmelidir:
 
 1. **Açılış İstasyonu (Part 1 Frame 0, 0.0s - 1.5s):**
    * **Grup I'den Zorunlu Seçim:** `#1 Soru`, `#4 Somut Kanıt`, `#7 Karşılaştırma`, `#9 Öncesi/Sonrası`, `#10 Acil Uyarı`, `#11 Sayısal Spesifiklik` veya `#12 Meydan Okuma`.

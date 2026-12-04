@@ -1,22 +1,25 @@
-# Virality Scoring Rubric & Evaluation Framework (v2.5)
+# Virality Scoring Rubric & Evaluation Framework (v2.8)
 
-Bu döküman, `video-virality-predictor` skilinin EBU R128 ses standartları, Farneback optik akış hareket enerjisi, Çok Modlu Sonsuz Döngü (Multi-Modal Loop: Optical SSIM + CTA-Masked Core + Acoustic Tail Ramp) ve ByteDance APV algoritmik modellerine dayanan puanlama mantığını tanımlar.
+Bu döküman, `video-virality-predictor` skilinin EBU R128 ses standartları, Farneback optik akış hareket enerjisi, Çok Modlu Sonsuz Döngü (Multi-Modal Loop: Optical SSIM + CTA-Masked Core + Acoustic Tail Ramp), 40 Noktalı Tutundurma Mühendisliği (Retention Engineering), Bayesian kalibrasyon (`calibrated_weights.json`) ve ByteDance APV algoritmik modellerine dayanan puanlama mantığını tanımlar.
 
 ---
 
 ## 1. Ağırlıklı Kompozit Viralite Skoru Formülü (0 - 100)
 
-$$\text{Virality Score} = (0.35 \times H) + (0.25 \times P) + (0.15 \times A) + (0.10 \times L) + (0.10 \times S) + (0.05 \times F)$$
+$$\text{Virality Score} = \lfloor (0.30 \times H) + (0.20 \times P) + (0.15 \times A) + (0.10 \times L) + (0.10 \times S) + (0.10 \times R) + (0.05 \times F) \rfloor$$
 
-* **$H$ - Kanca Hızı ve Gücü (%35):** İlk 0 - 1.5s içindeki başparmak durdurma (thumb-stopping) gücü, hareket enerjisi sıçraması ($E_{\text{hook}} \ge 1.20\times$) ve sıfır ölü sessizlik.
-* **$P$ - Kurgu ve Optik Akış Temposu (%25):** 1.4s–2.4s ortalama plan süresi, kesme sıklığı ve statik boğulma ($\ge 2.0\text{s}$ hareketsizlik) cezaları.
-* **$A$ - EBU R128 Ses Dinamikleri (%15):** -14 LUFS hedefi, LRA (Dinamik Aralık) dengesi ve True Peak $< -1.0\text{ dBFS}$.
+*(Not: Kanalın gerçek yayın verileriyle `orchestrate.py calibrate --apply` çalıştırıldığında `calibrated_weights.json` içindeki Bayesian daraltmalı ağırlıklar `--weights auto` modunda bu varsayılanların yerini alır.)*
+
+* **$H$ - Kanca Hızı ve Gücü (%30):** İlk 0 - 1.5s içindeki başparmak durdurma (thumb-stopping) gücü, hareket enerjisi sıçraması ($E_{\text{hook}} \ge 1.20\times$), ilk 3s kesim (`+10`), semantik açılış kancası (`+8`) ve sıfır ölü sessizlik (`> 0.15s` gecikmede `-30`).
+* **$P$ - Kurgu ve Optik Akış Temposu (%20):** 1.4s–2.4s ortalama plan süresi (`95`), kesme sıklığı, statik boğulma ($\ge 2.0\text{s}$ hareketsizlik, `-12`/adet, tavan `-30`), iç sessizlik (`>= 0.38s` ise `-8`) ve orta-video açık döngü bonusu (`+8`).
+* **$A$ - EBU R128 Ses Dinamikleri (%15):** -18.5 ile -11.0 LUFS aralığı (`+10`, hedef `-14.0 LUFS`), True Peak $\le 0.0\text{ dBFS}$ (aşarsa `-15`).
 * **$L$ - Çok Modlu Sonsuz Döngü (%10):**
-  - Tam kare ve CTA-Maskeli gövde bölgesinde ($0.05 \le Y \le 0.60$) Yapısal Benzerlik İndeksi ($\text{SSIM}$).
+  - Tam kare ve CTA-Maskeli gövde bölgesinde ($Y: 0\%\text{–}60\%$) Yapısal Benzerlik İndeksi ($\text{SSIM}$).
   - HSV renk dağılım korelasyonu.
-  - Akustik sınır sürekliliği (son 250ms anti-pop yumuşatması ve başa bağlanma enerjisi).
-* **$S$ - Platform Safe-Zone Uyumu (%10):** TikTok ve Reels arayüz (sağ butonlar $X > 81\%$, alt kutu $Y > 75\%$) çakışma kontrolleri.
-* **$F$ - Dikey Format Doğrulaması (%5):** 9:16 en-boy oranı.
+  - Akustik sınır sürekliliği (ilk/son 250ms enerji ve anti-pop) + semantik döngü köprüsü bonusu (`+8`).
+* **$S$ - Platform Safe-Zone & Kanvas Kenar Uyumu (%10):** 17+ kilit karede TikTok/Reels arayüz (sağ butonlar $X \ge 81\%$, alt kutu $Y \ge 75\%$) çakışması ve 4px sol/sağ kanvas kenar kesilmesi (`RIGHT_EDGE_CLIP`/`LEFT_EDGE_CLIP`) denetimi.
+* **$R$ - 40 Noktalı Tutundurma Mühendisliği (%10):** `#1–#40` kanca/merak/sosyal kanıt/döngü sinyalleri (`#39 Early Post-Hook Curiosity` ve `#40 Mid-Roll Engagement` dahil), İlk 2s Sıfır Jargon kalkanı (`-10`) ve Arzu Odaklı CTA kontrolü (`script.txt`, `prompts.json`, `composition/dialogue.json` veya `prompts.md` üzerinden otomatik yüklenir; metin yoksa `60` sabitlenir).
+* **$F$ - Dikey Format Doğrulaması (%5):** 9:16 en-boy oranı (`±0.05` tolerans).
 
 ---
 

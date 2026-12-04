@@ -1,11 +1,11 @@
 ---
 name: ai-video-prompt-generator
-version: 2.9.0
+version: 3.0.0
 description: |
   Universal AI video prompt generator, continuity storyboard designer, and rhetorical pivot script architect for Google Flow (Omni 1.2 Flash / Veo 3.1 - Lite), Higgsfield AI (Seedance / Kling / Speak), and Sora.
-  Generates production-ready 2-part to 4-part (8-10 seconds per clip) video prompts AND structured `prompts.json` manifests (with optional `--blueprint` DNA inheritance from `/video-analyze`), rhetorical pivot questions ("Peki çözüm ne?"), conversational 150 WPM pacing (18-24 words per clip), 00:00 Zero Dead Air directives, and seamless infinite loops for ANY niche.
+  Generates production-ready 2-part to 4-part (8-10 seconds per clip) video prompts AND structured `prompts.json` manifests (with optional `--blueprint` DNA inheritance from `/video-analyze`), Frame-0 anti-banner-blindness visual action cues (upward pointing to upper-center visual hook zone, natural environment/prop energy), rhetorical pivot questions, 150 WPM pacing, 00:00 Zero Dead Air directives, and seamless infinite loops for ANY niche.
   Use when: "generate video prompt", "create ad prompt for my product", "prompt for google flow", "omni 1.2 flash prompt", "veo 3.1 video prompt", "gemini omni video prompt", "higgsfield video prompt", "mobile app commercial prompt", "multi-part video prompt", "write AI video script", "infinite loop video prompt", "viral loop prompt", "universal prompt".
-argument-hint: "[product-name] [--product-type <type>] [--value-prop <text>] [--parts 1|2|3|4] [--blueprint <blueprint.json>] [--provider google_flow_browser|higgsfield_cli] [--flow-model 'Omni 1.2 Flash'] [--flow-ingredient <name>] [--hook-type <type>] [--infinite-loop]"
+argument-hint: "[product-name] [--product-type <type>] [--value-prop <text>] [--edit-style auto|talking_head_hud|talking_head_pip|faceless_motion|hybrid_talking_head_motion] [--parts 1|2|3|4] [--blueprint <blueprint.json>] [--provider google_flow_browser|higgsfield_cli] [--flow-model 'Omni 1.2 Flash'] [--flow-ingredient <name>] [--infinite-loop]"
 allowed-tools: Bash, view_file, write_to_file
 ---
 
@@ -74,8 +74,9 @@ Kısa videolarda **Ortalama İzlenme Yüzdesini (APV) %115 - %145** bandına ç�
      `CRITICAL AUDIO CONTEXT & INTONATION RULE: This clip forms an INFINITE LOOP. The final words "[WORDS]--" DO NOT END THE SENTENCE. They are directly connected to Part 1 opening line: "[PART1_LINE]". Vocal Cadence: On "[WORDS]", DO NOT DROP PITCH. Maintain a rising, suspended comma intonation with anticipation.`
 5. **Klon Ses Kilidi, `@` Rol Ayrımı & Kamera Açısı İstisnası (Strict `@` Visual vs. Voice-Only Separation):**
    - **Sıfır Görsel Tekrar & Kompakt Prompt Yasası:** Google Flow'da `generate_video_with_references` ile referans karakter+oda görseli (`@KARAKTER_VE_ODA_REFERANSI.png` vb.) kullanıldığında oda, mikrofon, tişört, piyano veya masa detayları prompt metninde **ASLA uzun uzun tekrar tarif edilmez** (çift mikrofon/ikinci klavye halüsinasyonu yaratır; prompt ~850–950 karakter kompakt tutulur).
-   - **Kamera Açısı İstisnası:** Parçalar arasında kamera açısı/yakınlık (ör. geniş çapraz masa → yakın plan CTA) değişebilir; **ANCAK arka plandaki oda detayları, eşyalar (aynalama/çift obje yok) ve referans karakter/kıyafet kesinlikle %100 aynı kalmalıdır!**
-   - **Yalnızca Ses Klonu (`--voice-clone "@Me"`):** `@Me` avatarı yalnızca ses tınısı ve seslendirme klonu (**VOICE CLONE ONLY**) için etiketlenir; oda, eşya veya kıyafet detaylarını `@<SahneRef>` belirler (`generate_video_with_first_frame` `@Me` ile birleştirilemez, daima `generate_video_with_references` kullanılır).
+   - **Kamera Açısı İstisnası & Yüksek Açı İlk-Token Kilidi (`#57–#58`):** Parçalar arasında kamera açısı/masa perspektifi değişebilir; **halüsinasyonlu ekstra obje, duvar aynalaması veya karakter sapması yoksa** farklı kamera açısı izleyici dikkatini tazeleyen pozitif değişim olarak kabul edilir (`#57`). Tepeden (`high_angle`) sahnelerde Flow Agent'ın açıyı göz hizasına indirmemesi için prompt doğrudan **`STATIC HIGH-ANGLE ELEVATED CAMERA SHOT looking down from above...`** ilk satırıyla başlar, `"the FIRST attached photo"` / `"NEVER crop top headroom"` kilidini taşır ve `Speaker:` / `Choreography:` / `Turkish dialogue:` satırlarıyla ayrılır (`#58`).
+   - **Flow Politika Filtresi Güvenli Dili (`#59`):** Diyalogda `"kurtulurdu"` yerine `"baştan düzeltirdin"`, İngilizce performans yönergelerinde `"decisive urgency"` yerine `"clear confident emphasis"` kullanılır (`guardrails.json`).
+   - **Yalnızca Ses Klonu & Avatar Likeness Kalkanı (`--voice-clone "@Me"`):** `@Me` avatarı yalnızca ses tınısı (**AUDIO VOICE CLONE ONLY**) için etiketlenir; karakterin yüz geometrisi, saç hacmi/çizgisi, kıyafeti ve arka plan odasını **%100 `@<SahneRef>`** belirler (`NEVER copy face, hairstyle, hairline, or head shape from @Me`; `generate_video_with_first_frame` `@Me` ile birleştirilemez, daima `generate_video_with_references` kullanılır). Her parça indikten hemen sonra `orchestrate.py verify-part --vision on` (`gemini-3.8-flash`) ile referans karaktere karşı yüz/halüsinasyon kapısından geçirilir.
 
 ---
 
@@ -104,6 +105,7 @@ Yapay zeka karakterinin "donuk/mumya gibi" kalmasını ve sentetik yapaylığın
 1. **Doğal Göz Kırpması:** `The speaker blinks naturally every 2-4 seconds with micro-saccades and realistic eyelid dynamics.`
 2. **Prop & Mikrofon Kararlılığı:** `The speaker firmly holds the handheld novelty microphone/prop with organic finger pressure; zero drifting, zero hand morphing, zero slipping.`
 3. **Canlı İfade & Baş Hareketleri:** `Organic conversational micro-head damping, subtle eyebrow emphasis on keywords, maintaining direct authoritative eye contact with the camera.`
+4. **Tüm Konuşmada 2-Vuruşlu Koreografi & `@Me` Vokal Duygu Akışı (`#55` — [interactive-choreography-playbook.md](references/interactive-choreography-playbook.md)):** Yalnızca Part 2 değil **Part 1–4'ün tamamı** kamera açısına güvenli göz kilidi (`glancing up toward the high camera` / `direct camera eye contact`), `<= 2` ardışık göğüs hizası jesti (`Beat 1 -> Beat 2`) ve `@Me` ses klonunu bozmayan part-bazlı vokal duygu yönlendirmesi (`<= 1030` char toplam) alır.
 
 ---
 
@@ -112,19 +114,28 @@ Yapay zeka karakterinin "donuk/mumya gibi" kalmasını ve sentetik yapaylığın
 1. **Parça Süresi (`Omni 1.2 Flash` = 8.04s Sert Tavan):** Her klip bağımsız 8 - 10s olarak kurgulanır; Google Flow `Omni 1.2 Flash` klipleri kesin `8.04s` olduğu için tüm konuşma `07.5s` öncesinde bitmelidir.
 2. **150–155 WPM & Kelime/Hece Takas Denkliği:** Her 8.04s klip için hedef **18–20 kelime** (sert üst sınır `21`). Revizyon sırasında bir ifade değiştirilirken hem kelime sayısı hem hece yükü dengelenir (`API parası ödemeden` [10 hece] → `ekstra para harcamadan` [8 hece]).
 3. **İlk 2 Saniyede Sıfır Jargon & Telaffuz Koruması:** Part 1'in ilk ~8 kelimesinde `/komut`, repo adı veya İngilizce teknik kısaltma (`API`, `CLI`, `SDK`, `JSON`) geçmez; böylece hem yazılımcı dışı izleyici kaybedilmez hem de Frame 0'da AI ses modelinin İngilizce kısaltmayı yanlış okuma riski sıfırlanır.
-4. **00:00 Anlık Eylem Direktifi:**
-   `Action and dialogue start immediately at 00:00.00 with zero pause or delay. Speaker begins speaking in first 0.05s.` *(Not: Part 1'de sonsuz döngü akışı bozulmasın diye yapay 00:00 açılış patlaması/whoosh koyulmaz; ses doğrudan doğal insan konuşmasıyla açılır.)*
+4. **00:00 Anlık Eylem & Reklam Körlüğünü Kırma Direktifi (v3.0 Skip-Rate Kalkanı):**
+   - `Action and dialogue start immediately at 00:00.00 with zero pause or delay. Speaker begins speaking in first 0.05s.`
+   - **Steril Sabit Duvar Yasağı (Anti-Banner-Blindness):** Part 1 açılışında konuşmacı elleri önde sabit beklemek yerine **ilk 1 saniyede organik hareketle** girer: ya üst-orta odak bölgesindeki görsel grafiğe/başlığa doğru yukarı işaret ederek (*"gently raising one hand toward the space above his head while speaking energetically"* — dikkat: `pointing downward` yasak, üst alana doğal vurgu güvenli!), ya gerçek çalışma ortamında hafif öne eğilerek ya da elinde somut bir nesneyle (mikrofon/telefon) açılış yapar.
+   - **Ses Açılışı:** Part 1 `0.00s`'de post-prodüksiyonda yalnızca insan sesini örtmeyen düşük frekanslı `<240Hz` `hook_sub_hit.wav` (`-16 dBFS`) + tırmanan `buildup` müzik zemini eklenir; ağır patlamalar ve `tonal_riser` ilk görsel kırılmada (`1.5–4.0s`) ateşlenir.
 5. **Süreklilik Çapaları:** Karakter yüzü, kıyafeti, mekan ışığı yalnızca `@<SahneRef>` üzerinden sabitlenir; oda objeleri metinde tekrar tarif edilmez.
 
 ---
 
-## 🚀 Çalıştırma (CLI)
+## 🎭 Kurgu Rotası & Format Uyumu (`/video-edit-type-decide`)
+
+Prompt paketi ve `prompts.json` seçilen `--edit-style` değerine göre ([`edit_styles.json`](../video-edit-type-decide/references/edit_styles.json)) üretilir; format seçimi ve format-özel kurallar için [`../video-edit-type-decide/SKILL.md`](../video-edit-type-decide/SKILL.md) skiline başvur. Ayrıca `generate_prompt.py`, Google Flow içerik filtresini tetikleyen `"kill"` alt dizesi için diyalogdaki `"Skill*"` kelimelerini **yalnızca Flow promptu içinde** fonetik `"Skil*"` olarak korur (`script_line` HUD/altyazı için orijinal kalır).
+
+---
+
+## 🛠️ Çalıştırma (CLI)
 
 ### 1. Herhangi bir SaaS veya Web Ürünü İçin:
 ```bash
 python3 "$SKILL_ROOT/scripts/generate_prompt.py" \
   --product-name "DocuMind" \
   --product-type "saas_web" \
+  --edit-style hybrid_talking_head_motion \
   --value-prop "PDF sözleşmelerdeki gizli riskleri saniyeler içinde bulan yapay zeka" \
   --parts 2 \
   --infinite-loop \
@@ -150,3 +161,9 @@ python3 "$SKILL_ROOT/scripts/generate_prompt.py" \
   --custom-p1 "Sosyal medyada 1 milyon izlenip hala beş parasız kalanlardansanız bu videoyu iyi dinleyin. Çünkü izlenme değil sistem para kazandırır. Peki çözüm ne?" \
   --custom-p2 "Profilimdeki 3 adımlı gelir modelini uygulayarak ilk günden kazanmaya başlayabilirsiniz. Peki siz neyi bekliyorsunuz?"
 ```
+
+
+## 🆕 1–12 Parça Desteği, `real_camera` & `clean_cta` Bayrakları
+- **`--parts` (1–12):** Blueprint süresi (`>=45s`) veya uzun Story Arc videoları için 1 ile 12 arasında dinamik parça üretir; Ara parçalar (`3..N-1`) Sawtooth Peak / Release beat'leri taşır, yalnızca son parça (`N`) final CTA / loop kapanışı taşır.
+- **`--source-mode {auto,ai_clips,real_camera,voiceover_tts}`:** Gerçek kamera tek çekimleri için teleprompter beat'leri üretip `prompts.json -> project.source_mode = "real_camera"` olarak işler.
+- **`--closing-mode {loop,clean_cta}` & `--visual-preset`:** `clean_cta` zorunlu döngü dikişini kapatır; `split_graphic_talking_head` seçildiğinde `prompts.json -> editing.motion_block` alanına `story-arc-chart.html` işlenir.

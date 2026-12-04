@@ -1,0 +1,266 @@
+{
+  "schema_version": "1.2",
+  "owner_skill": "video-edit-type-decide",
+  "default_style": "talking_head_hud",
+  "aliases": {
+    "talking_head_hud": "talking_head_hud",
+    "video20_30": "talking_head_hud",
+    "video20": "talking_head_hud",
+    "hud": "talking_head_hud",
+    "broadcast": "talking_head_hud",
+    "broadcast_hud": "talking_head_hud",
+    "talking_head": "talking_head_hud",
+    "talking_head_pip": "talking_head_pip",
+    "pip": "talking_head_pip",
+    "pip_hud": "talking_head_pip",
+    "corridor_pip": "talking_head_pip",
+    "evidence": "talking_head_pip",
+    "evidence_pip": "talking_head_pip",
+    "split": "talking_head_pip",
+    "split_vertical": "talking_head_pip",
+    "faceless_motion": "faceless_motion",
+    "rota_a": "faceless_motion",
+    "rota-a": "faceless_motion",
+    "route_a": "faceless_motion",
+    "motion": "faceless_motion",
+    "faceless": "faceless_motion",
+    "paper_cut": "faceless_motion",
+    "motion_graphics": "faceless_motion",
+    "hybrid_talking_head_motion": "hybrid_talking_head_motion",
+    "split_graphic_talking_head": "hybrid_talking_head_motion",
+    "split_graphic": "hybrid_talking_head_motion",
+    "story_arc_split": "hybrid_talking_head_motion",
+    "rota_b": "hybrid_talking_head_motion",
+    "rota-b": "hybrid_talking_head_motion",
+    "route_b": "hybrid_talking_head_motion",
+    "hybrid": "hybrid_talking_head_motion",
+    "hibrit": "hybrid_talking_head_motion",
+    "talking_head_motion": "hybrid_talking_head_motion",
+    "aroll_broll_hybrid": "hybrid_talking_head_motion",
+    "threejs_diorama": "threejs_diorama",
+    "rota_c": "threejs_diorama",
+    "rota-c": "threejs_diorama",
+    "route_c": "threejs_diorama",
+    "voxel_diorama": "threejs_diorama",
+    "diorama": "threejs_diorama",
+    "3d_diorama": "threejs_diorama",
+    "voxel": "threejs_diorama",
+    "3d_mascot": "threejs_diorama"
+  },
+  "styles": {
+    "talking_head_hud": {
+      "id": "talking_head_hud",
+      "maturity": "canonical",
+      "route_label": "Broadcast HUD Talking-Head (Video 20-31 Standardı)",
+      "engine": "viral_engine",
+      "framing_default": "standard",
+      "aroll_ratio": "100%",
+      "broll_ratio": "0% (Yan HUD Kartları + Alt macOS Komut Hapı)",
+      "voice_source": "aroll_lip_sync",
+      "audio_mode": "single_voice",
+      "aroll_clips_required": true,
+      "requires_composition": false,
+      "default_crf": 14,
+      "render_flags": [],
+      "de_ai_noise_default": true,
+      "recommended_backdrop": "studio_room",
+      "visual_presets": [
+        "broadcast_emerald_hud",
+        "creator_clean",
+        "tier_list_sorting_hud"
+      ],
+      "renderer_stack": "Python + PIL RGBA + FFmpeg (UniversalViralEngine / compose_video*.py)",
+      "reference_doc": "skills/video-edit-type-decide/references/formats/talking-head-hud.md",
+      "when_to_use": "Konuşmacı/avatar doğrudan kameraya konuşurken ekranda temiz üst başlık, metrik rozetleri ve hızlı punch-zoom yeterli olduğunda.",
+      "not_ideal_for": "Soyut mekanizma anlatımlarında tam ekran metafor animasyonu veya tam ekran ürün demosu gerekiyorsa.",
+      "required_assets": [
+        "part1..partN.mp4 (veya gerçek kamera konuşma videosu)",
+        "@SahneRef stüdyo referansı (Google Flow kullanılıyorsa)"
+      ],
+      "credit_profile": "Flow/kamera A-Roll (~1 klip/parça); HyperFrames HTML kurgusu gerekmez (en hızlı üretim).",
+      "reference_examples": [
+        "projects/ALPEREN/video-20-open-source-repo-launch",
+        "projects/ALPEREN/video-29-200-view-trap-hook-anatomy",
+        "projects/ALPEREN/video-31-doctors-lawyers-experts-reels"
+      ],
+      "key_rules": [
+        "100% konuşan kafa A-Roll; araya tam ekran B-Roll kesmesi yapılmaz.",
+        "Konuşmacı yüz koridoru (X: 300-780) açık tutulur; üst BroadcastHeaderBar (Y:124-242), yan 3-adımlı tracker / 256x136 metrik kartları ve alt tek satırlı 900x80 macOS komut hapı biner.",
+        "Whisper kelime sınırına kilitli 4 kademeli Punch-Zoom (<= 2.55s pencere), 10ms RMS gap sıkıştırma, kutusuz 4px konturlu altyazı ve De-AI v3.2 zorunludur."
+      ]
+    },
+    "talking_head_pip": {
+      "id": "talking_head_pip",
+      "maturity": "canonical",
+      "route_label": "Talking-Head + Yan Kanıt Koridoru / PiP-Split (Video 23/26/30)",
+      "engine": "viral_engine",
+      "framing_default": "pip_facecam",
+      "aroll_ratio": "100% Konuşmacı + Gömülü Kanıt/Ekran Kartı",
+      "broll_ratio": "Sol Kenar PiP Kart (X: 28..308) veya Split-Screen",
+      "voice_source": "aroll_lip_sync",
+      "audio_mode": "single_voice",
+      "aroll_clips_required": true,
+      "requires_composition": false,
+      "default_crf": 14,
+      "render_flags": [],
+      "de_ai_noise_default": true,
+      "recommended_backdrop": "studio_room",
+      "visual_presets": [
+        "left_evidence_corridor",
+        "circular_pip_facecam",
+        "split_vertical_50_50"
+      ],
+      "renderer_stack": "Python + PIL RGBA + FFmpeg (Evidence Video Corridor / UniversalFramingEngine)",
+      "reference_doc": "skills/video-edit-type-decide/references/formats/talking-head-pip.md",
+      "when_to_use": "Konuşmacı ekranda kalırken uygulama ekran kaydı (screen_record.mp4) veya yan kanıt videoları (evidence/) eşzamanlı gösterilecekse.",
+      "not_ideal_for": "Ekran kaydı/kanıt klibi yoksa veya konuşmacı yerine tam ekran kağıt-kolaj dünyası hedefleniyorsa.",
+      "required_assets": [
+        "part1..partN.mp4 (veya gerçek kamera konuşma videosu)",
+        "screen_record.mp4 veya evidence/ altında kanıt klipleri"
+      ],
+      "credit_profile": "Flow/kamera A-Roll + eldeki ekran kaydı (opsiyonel yüzsüz Flow B-Roll).",
+      "reference_examples": [
+        "projects/ALPEREN/video-23-proof-hallucination-gate",
+        "projects/ALPEREN/video-26-live-zero-code-setup",
+        "projects/ALPEREN/video-30-faceless-channel-creators"
+      ],
+      "key_rules": [
+        "Konuşmacı tüm video boyunca ekranda kalır; Part 2 ve Part 3 süresince sol kanıt koridorunda (X: 28..308, zero face overlap) mini video/ekran kaydı PiP kartı oynar.",
+        "Alternatif olarak uygulama ekranı tam sahnedeyken 320x320 dairesel pip_facecam veya 50/50 split_vertical uygulanabilir.",
+        "Yüzsüz kanıt klibi AI ile üretilecekse Google Flow'da ZERO avatar/chips (saf B-Roll) üretilip de_ai ile sterilize edilir."
+      ]
+    },
+    "faceless_motion": {
+      "id": "faceless_motion",
+      "maturity": "canonical",
+      "route_label": "Faceless Motion — %100 Tactile Paper-Cut Collage",
+      "engine": "hyperframes",
+      "framing_default": "standard",
+      "aroll_ratio": "0% (Opsiyonel Açılış/Kapanış PNG Cutout Sticker)",
+      "broll_ratio": "100% Tam Ekran Tactile Paper-Cut Kolaj Sahneleri",
+      "voice_source": "voiceover_tts",
+      "audio_mode": "single_voice",
+      "aroll_clips_required": false,
+      "requires_composition": true,
+      "default_crf": 19,
+      "render_flags": [],
+      "de_ai_noise_default": true,
+      "recommended_backdrop": "crumpled_paper_cream_dark",
+      "visual_presets": [
+        "tactile_paper_cut_collage",
+        "brutalist_kinetic_typography",
+        "dark_terminal_editorial"
+      ],
+      "renderer_stack": "HyperFrames (HTML/CSS/GSAP) + Gemini 3.8 Flash TTS + MasterPostProcessor De-AI v3.2",
+      "reference_doc": "skills/video-edit-type-decide/references/formats/faceless-motion.md",
+      "when_to_use": "Kamera/konuşan kafa videosu üretmeden, dış ses (Gemini 3.8 Flash TTS hazır AI Studio sesi, klon ses veya gerçek kayıt) üstüne 6 farklı kağıt-kolaj & motion sahnesiyle yüksek tempolu anlatım gerektiğinde.",
+      "not_ideal_for": "Kişisel yüz güveni / mimik bağı kurmanın şart olduğu konuşmacı kancalarında.",
+      "required_assets": [
+        "Gemini 3.8 Flash TTS master_audio.wav (hazır AI Studio stüdyo sesi ör. puck/kore/tr-tr-tutor-1, opsiyonel voice_... klonu veya dış ses kaydı)",
+        "assets/textures/ + assets/props/ (gerekiyorsa Nano Banana Pro prop)"
+      ],
+      "credit_profile": "0 Google Flow video kredisi; yalnız Gemini TTS + opsiyonel görsel prop üretimi.",
+      "reference_examples": [
+        "projects/ALPEREN/video-32-kesfetin-3-kilidi-motion"
+      ],
+      "key_rules": [
+        "Konuşan kafa videosu yoktur; Gemini 3.8 Flash TTS (klonlama gerekmeden hazır AI Studio stüdyo sesleri veya opsiyonel voice_... klonu) ya da stüdyo dış ses üzerine 6 farklı sahne silüetinden oluşan kağıt-kolaj dünyası akar.",
+        "Ardışık sahneler aynı 3-kutu SaaS kartını tekrarlayamaz (Dergi kapağı -> Bantlı notlar -> 3D Prop+damga -> Eğimli iPhone+Polaroid -> Koyu masa+gazete kupürü+Bézier -> Floating macOS terminal+sticker).",
+        "Arka plan kağıdı ASLA scaleX(-1) ile aynalanmaz (6fps +-4px, loop uçlarında 0,0 kilidi); sticker titreşimi yalnızca CSS element.style.rotate kullanır."
+      ]
+    },
+    "hybrid_talking_head_motion": {
+      "id": "hybrid_talking_head_motion",
+      "maturity": "canonical",
+      "route_label": "Hybrid Talking-Head Motion — Konuşmacı + Tam Ekran Kolaj B-Roll",
+      "engine": "hybrid",
+      "framing_default": "standard",
+      "aroll_ratio": "45-55% Canlı Google Flow / Kamera A-Roll (+ Omuz Sticker)",
+      "broll_ratio": "45-55% Tam Ekran Tactile Paper-Cut B-Roll Cross-Cut",
+      "voice_source": "aroll_lip_sync",
+      "audio_mode": "single_voice",
+      "aroll_clips_required": true,
+      "requires_composition": true,
+      "default_crf": 19,
+      "render_flags": [],
+      "de_ai_noise_default": true,
+      "recommended_backdrop": "clean_editorial_9x16",
+      "visual_presets": [
+        "editorial_cream_paper_cut",
+        "split_graphic_talking_head",
+        "story_arc_dark_split"
+      ],
+      "renderer_stack": "Google Flow Omni 1.2 Flash (Vision-Gated) + 3-Layer HyperFrames + MasterPostProcessor (crf=19)",
+      "reference_doc": "skills/video-edit-type-decide/references/formats/hybrid-talking-head-motion.md",
+      "when_to_use": "En yüksek tutundurma hedefinde: konuşmacının gerçek yüz/jest güvenini her 2-4 saniyede tam ekran Tactile Paper-Cut animasyon sahneleriyle birleştirmek istendiğinde.",
+      "not_ideal_for": "Çok hızlı günlük/düşük eforlu konuşmacı videosu gerekiyorsa (o durumda talking_head_hud seçilir).",
+      "required_assets": [
+        "Editorial 9:16 sahne referansı (assets/photos/alperen_editorial_cream_9x16.png) + part1..partN.mp4",
+        "assets/props/*_diecut.png + assets/textures/ + 3-Katman HyperFrames composition/index.html"
+      ],
+      "credit_profile": "Flow A-Roll klipleri + opsiyonel Nano Banana Pro prop + 3-Layer HyperFrames sahne kodlaması.",
+      "reference_examples": [
+        "projects/ALPEREN/video-32-kesfetin-3-kilidi-hibrit",
+        "projects/ALPEREN/video-33-claude-13-skill-hibrit"
+      ],
+      "key_rules": [
+        "Layer 1 (A-Roll & Tam Kare Loop Kilidi): Google Flow klipleri ~0.167s baslangic sessizligi budanip -g 30 -keyint_min 30 anahtar kare kilidiyle birlestirilir; composition suresi ve gorunurluk N*(1/30s) tam kare tavanina (floor((D - 1/30)*30)/30) kilitlenir ve #loop-frame0-img konmaz (son kare donmasi/loop artigi sifirlanir). Flow promptta 'kill' alt dizesi tasidigi icin 'Skill' yerine fonetik 'Skil' yazilir.",
+        "Layer 2 (A-Roll Overlays): Konusmaci yuz/kafa koridorunu ezmeden sabit guvenlik slotlarinda mikro sticker (prop_*.png), kapilar ve canli onUpdate(tl.time()) HUD biner; belden kesik cutout'lar kart arkasina (z < kart) ankrajlanir; CTA loop oncesi suni 0.55s gizlenmez.",
+        "Layer 3 (B-Roll World & Die-Cut Kontur): Kritik kavramlarda 1.5s-5.2s tam ekran kagit-kolaj B-Roll'a kesilir; koyu zemin kontrast ve cift-medya ayrimi icin Layer 3'te #FAF6EC krem die-cut konturlu prop_*_diecut.png kullanilir. Jump-cut addFlash yerine z:44-45 senkron el degistirme gecisleri, pre-staged taslak kartlar (0.42-0.55) ve 65ms #beat-glaze vurgularıyla --low-memory-mode + crf=19 render edilir."
+      ]
+    },
+    "threejs_diorama": {
+      "id": "threejs_diorama",
+      "maturity": "experimental",
+      "route_label": "3D Voxel Diorama — Çift Maskot + Diegetik Laptop Motion Sahnesi",
+      "engine": "hyperframes",
+      "framing_default": "standard",
+      "aroll_ratio": "0% Canlı Kamera (100% Prosedürel 3D WebGL Voxel Sahne + Çift Maskot)",
+      "broll_ratio": "100% 3D Diorama + Laptop Ekranı İçinde Canlı 2D Motion UI (THREE.CanvasTexture)",
+      "voice_source": "voiceover_tts",
+      "audio_mode": "dual_voice_dialogue",
+      "aroll_clips_required": false,
+      "requires_composition": true,
+      "default_crf": 18,
+      "render_flags": [
+        "--browser-gpu"
+      ],
+      "de_ai_noise_default": false,
+      "recommended_backdrop": "cozy_night_voxel_room",
+      "visual_presets": [
+        "voxel_laptop_dual_mascot"
+      ],
+      "renderer_stack": "HyperFrames 0.8.30 (Apple Metal WebGL2) + Offline Three.js + CanvasTexture + Gemini 3.8 Flash Dual-Voice TTS",
+      "reference_doc": "skills/video-edit-type-decide/references/formats/threejs-diorama.md",
+      "scaffold_hint": "python3 video-edit/motion/templates/threejs_diorama/scaffold_diorama.py --dir <proje> + python3 video-edit/tools/voiceover.py --dialogue dialogue.json -o <proje>/composition/master_dialogue.wav",
+      "script_layer_tags": [
+        "3D Diorama WIDE: Laptop Hero + Çift Maskot Hook",
+        "3D Diorama CLOSE-UP LEFT: Voxel Karakter Şok Tepkisi",
+        "3D Diorama CLOSE-UP RIGHT: AI Maskot Cevap + Eğik Laptop",
+        "3D Diorama SCREEN ZOOM: Laptop Ekranı Repo/Kart/Timeline Demo",
+        "3D Diorama CLOSE-UP RIGHT: Maskot Vurgu & Onay",
+        "3D Diorama SCREEN ZOOM: Laptop Ekranı İnteraktif Timeline",
+        "3D Diorama CLOSE-UP LEFT: Voxel Karakter Heyecan Tepkisi",
+        "3D Diorama WIDE: Laptop Ekranı Sosyal CTA + Loop"
+      ],
+      "when_to_use": "Kamera açmadan ama yüksek görsel karakter bağı kurarak: 3D voxel/low-poly sahnede iki karakterli eğlenceli diyalog + laptop/ekran içinde hareketli SaaS/ürün/timeline animasyonu anlatmak istendiğinde.",
+      "not_ideal_for": "Gerçek insan yüzü güveni gerektiren kişisel otorite videolarında veya Pixar/Blender seviyesi organik karakter animasyonu istendiğinde.",
+      "required_assets": [
+        "diorama_config.json (karakter bıyık/sakal/renkleri, maskot modu, marka handle, laptop ekran sahneleri)",
+        "assets/mascots/antigravity_hoverbot_{closed,mid,open}.png (varsayılan Antigravity Hover-Bot 3-durumlu dudak senkronu sprite seti)",
+        "dialogue.json -> master_dialogue.wav + dialogue_timings.json (voiceover.py --dialogue ile 2 sesli Gemini TTS + 30fps lip_env)"
+      ],
+      "credit_profile": "0 Google Flow video kredisi; yalnız Gemini 3.8 Flash TTS (ör. clone ALPEREN SES + cıvıl cıvıl kadın AI Studio sesi zephyr/leda) + yerel Apple M4 Metal WebGL2 render.",
+      "reference_examples": [
+        "video-edit/motion/templates/threejs_diorama",
+        "projects/alperen/video-34-reels-klonla-3d-diorama",
+        "projects/alperen/video-35-kendi-jarvisini-yap"
+      ],
+      "key_rules": [
+        "Tek WebGL2 bağlamı (Single WebGL Context) içinde tüm 3D diorama kurulur; sağ maskotta varsayılan olarak assets/mascots/antigravity_hoverbot_{closed,mid,open}.png 3-durumlu piksel-kilitli sprite seti kullanılır (CDN yok, offline vendored three.module.js).",
+        "Gerçek 30fps Ses Zarfı Dudak Senkronu (lip_env): voiceover.py --dialogue 30fps RMS zarfı çıkarır ve yalnızca aktif konuşmacının ağzı closed (<0.12) / mid (0.12..0.44) / open (>=0.44) arasında oynar (shock duygusu eşiği bozmaz); duraklamada ağız kapanır.",
+        "Laptop ekranı 1024x640 2D CanvasTexture üstünde interaktif animasyonlarla akar; screen_focus (z=9.80) ve SUB_BEAT_ALT ekranı kesmez; #hud-top-pill (top:132px) ile altyazı (212px/1320px/1395px) sıfır çakışmayla render edilir (--browser-gpu)."
+      ]
+    }
+  }
+}

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-video-create-orchestrator (v4.0.0): Autonomous Smart Pipeline Orchestrator for AI Marketing Video Production.
+video-create-orchestrator (v4.2.0): Autonomous Smart & Self-Learning Pipeline Orchestrator for AI Marketing Video Production.
 
 Lifecycle:
 0. analyze   (/video-analyze)               -> Local video, batch folder, or URL (--url via yt-dlp) -> blueprint.json
@@ -8,9 +8,9 @@ Lifecycle:
 2. generate  (Google Flow Browser / Higgs)  -> flow_browser_job.json (Omni 1.2 Flash) OR Higgsfield CLI (cost check + create/wait)
 3. ingest    (Auto Clip Intake)             -> Maps downloaded .mp4/.mov files to part1.mp4, part2.mp4... + check-raw
 4. check-raw (FFprobe Verification)         -> Validates 8-10s duration, 9:16 orientation, audio streams
-5. assemble  (/video-edit or /hyperframes)  -> Dual-engine post-production (UniversalViralEngine v6.4 / HyperFrames)
-6. audit     (/video-virality-predictor)    -> Composite virality gate (>= 90/100) + report persistence
-7. next/run  (Autonomous State Controller)  -> Detects exact next step & asks user ONLY for missing inputs
+5. assemble  (/video-edit or /hyperframes)  -> Multi-engine post-production (UniversalViralEngine v6.5 / HyperFrames / Hybrid / 3D Diorama)
+6. audit     (/video-virality-predictor)    -> Composite virality gate (>= 90/100) + 40-point script auto-audit + report persistence
+7. next/run  (Autonomous State Controller)  -> Detects exact next step, runs closed-loop auto-refine, & asks user ONLY for missing inputs
 """
 
 import os
@@ -18,19 +18,48 @@ import re
 import sys
 import json
 import time
+import base64
 import shutil
 import argparse
 import subprocess
 import urllib.request
+import urllib.error
 from pathlib import Path
 from datetime import datetime
 
 # Path references
 SCRIPT_DIR = Path(__file__).parent.resolve()
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from edit_style_registry import (
+    find_hyperframes_comp_dir,
+    get_edit_style_profile,
+    infer_project_edit_style,
+    normalize_edit_style,
+    parse_edit_style_arg,
+)
+from self_learning import (
+    compute_channel_calibration,
+    extract_audit_diagnostic_codes,
+    import_performance_csv,
+    lint_and_sanitize_flow_dialogue,
+    lint_flow_prompt,
+    load_guardrails,
+    record_performance_metrics,
+    record_run_event,
+    register_learning_rule,
+    rewrite_prompt_for_retry,
+    summarize_telemetry,
+    trim_leading_dead_air,
+    trim_leading_dead_air_audio,
+)
+
 ORCHESTRATOR_ROOT = SCRIPT_DIR.parent
 SKILLS_ROOT = ORCHESTRATOR_ROOT.parent
 WORKSPACE_ROOT = SKILLS_ROOT.parent
 
+DECIDE_STYLE_SCRIPT = SKILLS_ROOT / "video-edit-type-decide" / "scripts" / "decide_edit_style.py"
 PROMPT_GEN_SCRIPT = SKILLS_ROOT / "ai-video-prompt-generator" / "scripts" / "generate_prompt.py"
 VIRALITY_SCRIPT = SKILLS_ROOT / "video-virality-predictor" / "scripts" / "analyze_video.py"
 VIDEO_EDIT_DIR = WORKSPACE_ROOT / "video-edit"
@@ -172,13 +201,23 @@ def save_json(path: Path, data: dict):
 def list_raw_clips(project_dir: Path):
     if not project_dir.exists():
         return []
+    cfg = load_json_safe(project_dir / "video_config.json")
+    man = load_json_safe(project_dir / "prompts.json")
+    state = load_json_safe(project_dir / "pipeline_state.json")
+    excluded_names = {
+        "screen_record.mp4",
+        default_output_filename(project_dir, cfg, man),
+    }
+    rec = state.get("rendered_output")
+    if rec:
+        excluded_names.add(Path(rec).name)
     clips = [
         f for f in project_dir.iterdir()
         if f.is_file()
         and f.suffix.lower() in (".mp4", ".mov", ".webm")
         and not f.name.startswith(("final_", "output_", "rendered_", "temp_", "_temp_", "stitched_"))
-        and not f.stem.lower().endswith(("_master", "_with_music", "_final"))
-        and f.name != "screen_record.mp4"
+        and not f.stem.lower().endswith(("_master", "-master", "_with_music", "_final", "-final", "_raw", "-raw", "_clean_temp"))
+        and f.name not in excluded_names
     ]
     # Prefer part1.mp4, part2.mp4 ordering first
     def sort_key(f: Path):
@@ -189,8 +228,73 @@ def list_raw_clips(project_dir: Path):
     return sorted(clips, key=sort_key)
 
 
+_TR_SLUG_TABLE = str.maketrans({
+    "ç": "c", "Ç": "c", "ğ": "g", "Ğ": "g", "ı": "i", "İ": "i",
+    "ö": "o", "Ö": "o", "ş": "s", "Ş": "s", "ü": "u", "Ü": "u",
+})
+_RAW_OR_TEMP_MP4_RE = re.compile(
+    r"^(?:part\d+|raw|temp|stitched|screen_record|evidence|base_concat|clip\d+)|(?:_raw|_clean_temp|_temp|_preview)$",
+    re.IGNORECASE,
+)
+
+
+def _slugify_output_stem(raw: str) -> str:
+    txt = (raw or "").strip().translate(_TR_SLUG_TABLE).lower()
+    txt = re.sub(r"\.mp4$", "", txt)
+    txt = re.sub(r"[^a-z0-9]+", "-", txt).strip("-")
+    return txt[:80].strip("-")
+
+
+def default_output_filename(
+    project_dir: Path,
+    config: dict = None,
+    manifest: dict = None,
+) -> str:
+    """Derives a clean content-title MP4 filename (Option A, e.g. `reels-klonla-3d-diorama.mp4`)."""
+    cfg = config or {}
+    man = manifest or {}
+
+    explicit = cfg.get("output_filename") or cfg.get("output_name")
+    if explicit:
+        stem = _slugify_output_stem(str(explicit))
+        if stem:
+            return f"{stem}.mp4"
+
+    # Strip leading episode/sequence prefixes (e.g. `video-34-reels-klonla-3d-diorama` -> `reels-klonla-3d-diorama`)
+    dir_name = project_dir.name if project_dir else ""
+    stripped = re.sub(r"^(?:video|bolum|episode|ep|reel)[-_]?\d+[-_]*", "", dir_name, flags=re.IGNORECASE)
+    stem = _slugify_output_stem(stripped)
+
+    if not stem or stem.isdigit() or len(stem) < 3:
+        fallback_title = (
+            cfg.get("title")
+            or (cfg.get("header") or {}).get("title")
+            or man.get("product_name")
+            or dir_name
+        )
+        stem = _slugify_output_stem(str(fallback_title or "")) or "master-reel"
+
+    return f"{stem}.mp4"
+
+
 def find_rendered_output(project_dir: Path):
+    cfg = load_json_safe(project_dir / "video_config.json") if project_dir.exists() else {}
+    man = load_json_safe(project_dir / "prompts.json") if project_dir.exists() else {}
+    state = load_json_safe(project_dir / "pipeline_state.json") if project_dir.exists() else {}
+
+    # 1. Recorded rendered_output in pipeline_state.json (if still present)
+    recorded = state.get("rendered_output")
+    if recorded:
+        rec_path = Path(recorded)
+        if not rec_path.is_absolute():
+            rec_path = (WORKSPACE_ROOT / rec_path).resolve()
+        if rec_path.exists() and rec_path.is_file() and rec_path.parent == project_dir.resolve():
+            return rec_path
+
+    # 2. Content-title default filename + explicit output_filename + legacy final_reels.mp4
+    content_default = project_dir / default_output_filename(project_dir, cfg, man)
     local_candidates = [
+        content_default,
         project_dir / "final_reels.mp4",
         *sorted(project_dir.glob("final_*.mp4")),
         *sorted(project_dir.glob("output_*.mp4")),
@@ -198,11 +302,59 @@ def find_rendered_output(project_dir: Path):
     for c in local_candidates:
         if c.exists() and c.is_file():
             return c
+
+    # 3. Any clean custom-named master MP4 in project root (e.g. `13-claude-skills.mp4`) excluding raw/temp clips
+    custom_masters = [
+        p for p in sorted(project_dir.glob("*.mp4"), key=lambda x: x.stat().st_mtime, reverse=True)
+        if p.is_file() and not _RAW_OR_TEMP_MP4_RE.search(p.stem)
+    ]
+    if custom_masters:
+        return custom_masters[0]
+
     if OUTPUTS_DIR.exists():
         matches = sorted(OUTPUTS_DIR.glob(f"*{project_dir.name}*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
         if matches:
             return matches[0]
     return None
+
+
+def _parse_parts_arg(raw_parts: str) -> int:
+    """Validates --parts in [1..12] range for short and long Story Arc reels."""
+    try:
+        val = int(raw_parts)
+    except (TypeError, ValueError):
+        raise argparse.ArgumentTypeError(f"Geçersiz parça sayısı: '{raw_parts}' (1-12 tam sayı olmalı).")
+    if not (1 <= val <= 12):
+        raise argparse.ArgumentTypeError(f"Parça sayısı 1 ile 12 arasında olmalı (verilen: {val}).")
+    return val
+
+
+def _is_real_camera_mode(manifest: dict = None, config: dict = None) -> bool:
+    man = manifest or {}
+    cfg = config or {}
+    proj = man.get("project") if isinstance(man.get("project"), dict) else {}
+    gen = man.get("generation") if isinstance(man.get("generation"), dict) else {}
+    ed = man.get("editing") if isinstance(man.get("editing"), dict) else {}
+    src = (
+        cfg.get("source_mode")
+        or proj.get("source_mode")
+        or gen.get("source_mode")
+        or ""
+    ).strip().lower()
+    return src == "real_camera" or ed.get("voice_source") == "real_camera_single_take"
+
+
+def _project_visual_preset(manifest: dict = None, config: dict = None) -> str:
+    man = manifest or {}
+    cfg = config or {}
+    proj = man.get("project") if isinstance(man.get("project"), dict) else {}
+    ed = man.get("editing") if isinstance(man.get("editing"), dict) else {}
+    return str(
+        cfg.get("visual_preset")
+        or proj.get("visual_preset")
+        or ed.get("visual_preset")
+        or ""
+    ).strip()
 
 
 def create_starter_video_config(
@@ -214,14 +366,30 @@ def create_starter_video_config(
     framing_mode: str = "standard",
     pip_source: str = "",
     creator_mode: bool = False,
+    edit_style: str = "auto",
+    visual_preset: str = "",
+    source_mode: str = "auto",
 ) -> Path:
     """Writes a zero-hardcoded-timestamp starter video_config.json if none exists."""
     cfg_path = target_dir / "video_config.json"
     if cfg_path.exists():
         return cfg_path
 
+    resolved_style = normalize_edit_style(edit_style, framing=framing_mode)
+    style_profile = get_edit_style_profile(resolved_style)
+    effective_framing = framing_mode
+    if visual_preset == "split_graphic_talking_head" and effective_framing == "standard":
+        effective_framing = "split_graphic_bottom"
+
     cfg = {
         "language": "tr",
+        "edit_style": resolved_style,
+        "edit_style_profile": {
+            "route_label": style_profile.get("route_label", resolved_style),
+            "engine": style_profile.get("engine", "viral_engine"),
+            "voice_source": "real_camera_single_take" if source_mode == "real_camera" else style_profile.get("voice_source", "aroll_lip_sync"),
+            "default_crf": int(style_profile.get("default_crf", 14)),
+        },
         "brand": {
             "name": brand_name,
             "color": brand_color,
@@ -246,6 +414,7 @@ def create_starter_video_config(
             "color_grade": "warm_cinematic",
             "enable_de_ai": True,
             "enable_opening_flash": False,
+            "max_zooms_per_30s": 3,
         },
         "audio": {
             "sfx_volume": 0.16,
@@ -253,7 +422,7 @@ def create_starter_video_config(
             "true_peak": -1.5,
         },
         "framing": {
-            "mode": framing_mode,
+            "mode": effective_framing,
         },
         "transitions": {
             "mode": "auto",
@@ -270,10 +439,17 @@ def create_starter_video_config(
             },
         },
     }
-    if framing_mode in ("pip_facecam", "split_vertical"):
+    if visual_preset:
+        cfg["visual_preset"] = visual_preset
+    if source_mode and source_mode != "auto":
+        cfg["source_mode"] = source_mode
+    if effective_framing in ("pip_facecam", "split_vertical"):
         cfg["framing"]["screen_source"] = pip_source or "screen_record.mp4"
-        if framing_mode == "pip_facecam":
+        if effective_framing == "pip_facecam":
             cfg["framing"]["pip"] = {"position": "top_right", "diameter": 320}
+    elif effective_framing == "split_graphic_bottom":
+        cfg["framing"]["box"] = {"x": 64, "y": 1320, "width": 952, "height": 520, "radius": 28}
+        cfg["subtitles"]["y_center"] = 1230
 
     save_json(cfg_path, cfg)
     return cfg_path
@@ -293,12 +469,24 @@ def inspect_project_state(project_dir: Path, min_virality_score: int = 90) -> di
 
     raw_clips = list_raw_clips(project_dir)
     rendered = find_rendered_output(project_dir)
+    comp_dir = find_hyperframes_comp_dir(project_dir)
+    edit_style, edit_profile = infer_project_edit_style(project_dir, manifest, config)
+    visual_preset = _project_visual_preset(manifest, config)
+    is_real_camera = _is_real_camera_mode(manifest, config)
+    aroll_required = bool(
+        manifest.get("editing", {}).get("aroll_clips_required", edit_profile.get("aroll_clips_required", True))
+    )
 
-    expected_parts = int(manifest.get("project", {}).get("parts_count", 0) or len(manifest.get("parts", [])) or 0)
+    proj_meta = manifest.get("project") if isinstance(manifest.get("project"), dict) else {}
+    expected_parts = int(proj_meta.get("parts_count", 0) or len(manifest.get("parts", [])) or 0)
     missing_parts = []
     present_parts = []
 
-    if manifest.get("parts"):
+    if is_real_camera:
+        present_parts = [c.name for c in raw_clips]
+        if aroll_required and not present_parts and comp_dir is None:
+            missing_parts = ["raw_talk.mp4"]
+    elif manifest.get("parts") and aroll_required:
         for part in manifest["parts"]:
             target = project_dir / part.get("target_file", f"part{part['part_number']}.mp4")
             if target.exists():
@@ -312,7 +500,7 @@ def inspect_project_state(project_dir: Path, min_virality_score: int = 90) -> di
     missing_user_inputs = []
 
     # 1. Missing brief/prompts altogether
-    if not manifest_path.exists() and not prompts_md_path.exists() and not raw_clips:
+    if not manifest_path.exists() and not prompts_md_path.exists() and not raw_clips and comp_dir is None:
         missing_user_inputs.append({
             "key": "product_brief_or_reference",
             "reason": "Proje klasöründe henüz prompt manifesti (`prompts.json`) veya ham video yok.",
@@ -335,10 +523,15 @@ def inspect_project_state(project_dir: Path, min_virality_score: int = 90) -> di
                 "ask_user": f"`{ref}` referans görselini proje klasörüne ekle veya dosya yolunu paylaş.",
             })
 
-    # 3. Missing screen recording if PIP or Split-Screen framing is requested
+    # 3. Missing screen recording if PIP or Split-Screen framing is requested (NOT needed for split_graphic_talking_head / hybrid_talking_head_motion)
     framing = config.get("framing", {})
     framing_mode = framing.get("mode", "standard")
-    if framing_mode in ("pip_facecam", "split_vertical"):
+    uses_programmatic_split = (
+        visual_preset == "split_graphic_talking_head"
+        or edit_style == "hybrid_talking_head_motion"
+        or framing_mode == "split_graphic_bottom"
+    )
+    if framing_mode in ("pip_facecam", "split_vertical") and not uses_programmatic_split:
         src_name = framing.get("screen_source", "screen_record.mp4")
         src_path = Path(src_name) if Path(src_name).is_absolute() else (project_dir / src_name)
         if not src_path.exists():
@@ -348,10 +541,17 @@ def inspect_project_state(project_dir: Path, min_virality_score: int = 90) -> di
                 "ask_user": f"`{framing_mode}` kurgusu için uygulama/web ekran kaydını `{rel_display(src_path)}` olarak sağla (veya standard moda geçelim).",
             })
 
+    if is_real_camera and aroll_required and not present_parts and comp_dir is None:
+        missing_user_inputs.append({
+            "key": "real_camera_footage:raw_talk.mp4",
+            "reason": "Gerçek kamera çekim modunda (`source_mode=real_camera`) ham kamera konuşma videosu henüz proje klasöründe yok.",
+            "ask_user": f"Çektiğin tek parça kamera videosunu `{rel_display(project_dir / 'raw_talk.mp4')}` olarak proje klasörüne bırak (AI Flow üretimi gerekmez).",
+        })
+
     # Recommended editing engine
-    recommended_engine = manifest.get("editing", {}).get("recommended_engine", "viral_engine")
-    if (project_dir / "hyperframes.json").exists() or (project_dir / "index.html").exists():
-        recommended_engine = "hyperframes"
+    recommended_engine = manifest.get("editing", {}).get("recommended_engine") or edit_profile.get("engine", "viral_engine")
+    if comp_dir is not None and recommended_engine == "viral_engine":
+        recommended_engine = "hybrid" if present_parts else "hyperframes"
 
     provider = manifest.get("generation", {}).get("default_provider", "google_flow_browser")
 
@@ -372,14 +572,21 @@ def inspect_project_state(project_dir: Path, min_virality_score: int = 90) -> di
     agent_action = ""
     next_command = ""
 
-    if not manifest_path.exists() and not prompts_md_path.exists() and not raw_clips:
+    if not manifest_path.exists() and not prompts_md_path.exists() and not raw_clips and comp_dir is None:
         stage = "NEEDS_USER_INPUT"
         agent_action = "ask_user_for_brief"
         next_command = (
             f"python3 skills/video-create-orchestrator/scripts/orchestrate.py plan "
             f"--product-name <marka> --value-prop '<deger_onerisi>' --dir {rel_display(project_dir)}"
         )
-    elif missing_parts:
+    elif is_real_camera and aroll_required and missing_parts:
+        stage = "NEEDS_USER_INPUT"
+        agent_action = "wait_for_real_camera_footage"
+        next_command = (
+            f"python3 skills/video-create-orchestrator/scripts/orchestrate.py next "
+            f"--dir {rel_display(project_dir)}"
+        )
+    elif aroll_required and missing_parts:
         stage = "READY_TO_GENERATE"
         if provider == "google_flow_browser":
             agent_action = "invoke_browser_google_flow"
@@ -393,7 +600,7 @@ def inspect_project_state(project_dir: Path, min_virality_score: int = 90) -> di
                 f"python3 skills/video-create-orchestrator/scripts/orchestrate.py generate "
                 f"--dir {rel_display(project_dir)} --provider higgsfield_cli --dry-run"
             )
-    elif not raw_clips:
+    elif aroll_required and not raw_clips and comp_dir is None:
         stage = "READY_TO_GENERATE"
         agent_action = "generate_or_ingest_raw_clips"
         next_command = (
@@ -404,12 +611,24 @@ def inspect_project_state(project_dir: Path, min_virality_score: int = 90) -> di
         stage = "NEEDS_USER_INPUT"
         agent_action = "ask_user_for_missing_assets"
         next_command = f"python3 skills/video-create-orchestrator/scripts/orchestrate.py next --dir {rel_display(project_dir)}"
+    elif edit_profile.get("requires_composition") and comp_dir is None and not rendered:
+        stage = "READY_TO_COMPOSE_HYPERFRAMES"
+        agent_action = "build_hyperframes_composition"
+        next_command = (
+            f"python3 skills/video-create-orchestrator/scripts/orchestrate.py assemble "
+            f"--dir {rel_display(project_dir)} --edit-style {edit_style} --engine {recommended_engine}"
+        )
     elif not rendered:
         stage = "READY_TO_ASSEMBLE"
-        agent_action = "run_hyperframes_render" if recommended_engine == "hyperframes" else "run_video_edit_assemble"
+        if recommended_engine == "hybrid":
+            agent_action = "run_hybrid_hyperframes_render"
+        elif recommended_engine == "hyperframes":
+            agent_action = "run_hyperframes_render"
+        else:
+            agent_action = "run_video_edit_assemble"
         next_command = (
             f"python3 skills/video-create-orchestrator/scripts/orchestrate.py run "
-            f"--dir {rel_display(project_dir)} --engine {recommended_engine}"
+            f"--dir {rel_display(project_dir)} --edit-style {edit_style} --engine {recommended_engine}"
         )
     elif audit_score is None:
         stage = "READY_TO_AUDIT"
@@ -437,6 +656,12 @@ def inspect_project_state(project_dir: Path, min_virality_score: int = 90) -> di
         "stage": stage,
         "agent_action": agent_action,
         "next_command": next_command,
+        "edit_style": edit_style,
+        "edit_style_title": edit_profile.get("route_label", edit_style),
+        "visual_preset": visual_preset or None,
+        "source_mode": "real_camera" if is_real_camera else "ai_clips",
+        "aroll_clips_required": aroll_required,
+        "has_hyperframes_composition": comp_dir is not None,
         "generation_provider": provider,
         "recommended_editing_engine": recommended_engine,
         "expected_parts": expected_parts,
@@ -470,6 +695,7 @@ def cmd_next(args):
     print("=" * 72)
     print(f"• Mevcut Aşama          : {state['stage']}")
     print(f"• Sonraki Ajan Eylemi   : {state['agent_action']}")
+    print(f"• Kurgu Formatı (Style) : {state['edit_style']} ({state['edit_style_title']})")
     print(f"• Üretim Sağlayıcısı    : {state['generation_provider']}")
     print(f"• Önerilen Kurgu Motoru : {state['recommended_editing_engine']}")
     print(f"• Mevcut Klipler        : {state['present_parts'] or 'Yok'}")
@@ -506,7 +732,12 @@ def cmd_status(args):
 
     projects = [
         p for p in PROJECTS_DIR.glob("**/*")
-        if p.is_dir() and (any(p.glob("*.mp4")) or (p / "prompts.json").exists() or (p / "prompts.md").exists())
+        if p.is_dir() and (
+            any(p.glob("*.mp4"))
+            or (p / "prompts.json").exists()
+            or (p / "prompts.md").exists()
+            or (p / "composition" / "index.html").exists()
+        )
     ]
 
     if not projects:
@@ -524,8 +755,9 @@ def cmd_status(args):
         icon_file = p / "icon.png"
         has_json = (p / "prompts.json").exists()
         prompt_files = list(p.glob("*prompt*.md"))
+        p_style, _ = infer_project_edit_style(p, load_json_safe(p / "prompts.json"), load_json_safe(p / "video_config.json"))
 
-        print(f"\n📁 Proje Klasörü: [{rel_path}]")
+        print(f"\n📁 Proje Klasörü: [{rel_path}] ({p_style})")
         prompt_tag = "✅ prompts.json + md" if (has_json and prompt_files) else (
             "✅ prompts.json" if has_json else (
                 "✅ " + prompt_files[0].name if prompt_files else "❌ Yok (orchestrate.py plan çalıştırın)"
@@ -544,7 +776,7 @@ def cmd_status(args):
                 total_dur += dur
                 dim = f"{info['width']}x{info['height']}"
                 audio_tag = "🔊 Ses Var" if info["has_audio"] else "🔇 Sessiz"
-                status_tag = "🟢 UYGUN (8-10s)" if (7.5 <= dur <= 10.5) else f"⚠️ UYARI ({dur:.1f}s, hedef 8-10s)"
+                status_tag = "🟢 UYGUN (6-10s)" if (5.8 <= dur <= 10.5) else f"⚠️ UYARI ({dur:.1f}s, hedef 6-10s)"
                 print(f"      • {mp4.name}: {dur:.1f}s | {dim} | {audio_tag} | {status_tag}")
             else:
                 print(f"      • {mp4.name}: (ffprobe okunamadı)")
@@ -563,16 +795,122 @@ def cmd_status(args):
     return 0
 
 
+def _load_decide_edit_style_fn():
+    """Lazily loads canonical `decide_edit_style()` from video-edit-type-decide SSOT."""
+    if not DECIDE_STYLE_SCRIPT.exists():
+        return None
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("_video_edit_type_decide_mod", str(DECIDE_STYLE_SCRIPT))
+        if spec is None or spec.loader is None:
+            return None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return getattr(mod, "decide_edit_style", None)
+    except Exception:
+        return None
+
+
+def discover_project_script(target_dir, video_path=None):
+    """Auto-discovers the best spoken script file in a project for 40-point virality retention auditing."""
+    if video_path:
+        vp = Path(video_path)
+        for ext in (".txt", ".srt", ".vtt", "_script.txt", "_prompt.md"):
+            cand = Path(str(vp.with_suffix("")) + ext)
+            if cand.exists() and cand.is_file():
+                return cand
+    if target_dir:
+        td = Path(target_dir)
+        for rel in (
+            "script.txt",
+            "prompts.json",
+            "composition/dialogue.json",
+            "composition/dialogue_timings.json",
+            "prompts.md",
+        ):
+            cand = td / rel
+            if cand.exists() and cand.is_file():
+                return cand
+    return None
+
+
+def discover_hyperframes_master_audio(target_dir: Path):
+    """Finds primary voiceover/dialogue WAV/M4A file for HyperFrames/Diorama auto-refine audio trims."""
+    if not target_dir or not target_dir.exists():
+        return None
+    for rel in (
+        "composition/master_dialogue.wav",
+        "composition/master_audio.wav",
+        "composition/assets/master_audio.wav",
+        "composition/assets/master_dialogue.wav",
+        "master_dialogue.wav",
+        "master_audio.wav",
+        "voiceover.wav",
+    ):
+        cand = target_dir / rel
+        if cand.exists() and cand.is_file():
+            return cand
+    return None
+
+
 def cmd_plan(args):
     """Calls ai-video-prompt-generator to create prompts.md + structured prompts.json + starter video_config.json."""
     norm_type = normalize_product_type(args.product_type)
-    print(f"\n🚀 [Aşama 1] Otonom Video Planı & Manifest Derleniyor: {args.product_name} ({norm_type})...")
 
     if getattr(args, "dir", None):
         target_dir = resolve_target_dir(args.dir)
     else:
         slug = slugify(args.product_name)
         target_dir = PROJECTS_DIR / slug / f"{slug}_video-1"
+
+    raw_edit_style = getattr(args, "edit_style", "auto")
+    raw_visual_preset = (getattr(args, "visual_preset", "") or "").strip()
+    raw_source_mode = getattr(args, "source_mode", "auto")
+    edit_style_decision = None
+    if not raw_edit_style or raw_edit_style == "auto":
+        decide_fn = _load_decide_edit_style_fn()
+        has_screen = "true" if (args.framing in ("pip_facecam", "split_vertical") or getattr(args, "pip_source", "")) else "auto"
+        has_face = "true" if (getattr(args, "scene_ref", "") or getattr(args, "voice_clone", "")) else "auto"
+        if decide_fn is not None:
+            edit_style_decision = decide_fn(
+                goal="",
+                has_face=has_face,
+                has_screen_record=has_screen,
+                project_dir=str(target_dir) if target_dir.exists() else None,
+                blueprint_path=getattr(args, "blueprint", None) or None,
+            )
+            raw_edit_style = edit_style_decision.get("recommended_edit_style", "talking_head_hud")
+            if not raw_visual_preset and edit_style_decision.get("recommended_visual_preset"):
+                raw_visual_preset = str(edit_style_decision["recommended_visual_preset"]).strip()
+            if edit_style_decision.get("novel_style_detected"):
+                action_hint = edit_style_decision.get("discovery_action")
+                cand = edit_style_decision.get("novel_style_candidate") or {}
+                print(
+                    f"⚠️ [NOVEL_EDIT_STYLE_DETECTED] Referans video mevcut katalogda birebir eşleşmedi "
+                    f"(aksiyon={action_hint}, aday={cand.get('slug', '?')}). "
+                    f"Geçici olarak `{raw_edit_style}` seçildi — yeni format gerekiyorsa `decide_edit_style.py register-style` / `add-preset` çalıştırın."
+                )
+        elif getattr(args, "blueprint", None):
+            bp_data = load_json_safe(Path(args.blueprint))
+            vdna = bp_data.get("visual_dna", {}) if isinstance(bp_data.get("visual_dna"), dict) else {}
+            matched = vdna.get("matched_style") or ""
+            conf = int(vdna.get("match_confidence") or 0)
+            is_novel = bool(vdna.get("is_novel_format", False))
+            if vdna.get("status") == "ANALYZED" and matched and matched != "none":
+                if matched == "threejs_diorama" and conf >= 70:
+                    raw_edit_style = matched
+                elif not is_novel and conf >= 75:
+                    raw_edit_style = matched
+            if raw_edit_style == "auto":
+                avg_shot = bp_data.get("kpi_metrics", {}).get("avg_shot_duration_sec")
+                if isinstance(avg_shot, (int, float)) and avg_shot <= 1.85:
+                    raw_edit_style = "hybrid_talking_head_motion"
+    if (not raw_edit_style or raw_edit_style == "auto") and raw_visual_preset == "split_graphic_talking_head":
+        raw_edit_style = "hybrid_talking_head_motion"
+    resolved_edit_style = normalize_edit_style(raw_edit_style, framing=args.framing)
+    style_profile = get_edit_style_profile(resolved_edit_style)
+    print(f"\n🚀 [Aşama 1] Otonom Video Planı & Manifest Derleniyor: {args.product_name} ({norm_type} | {resolved_edit_style})...")
+
     target_dir.mkdir(parents=True, exist_ok=True)
 
     output_file = Path(args.output) if args.output else (target_dir / "prompts.md")
@@ -589,10 +927,15 @@ def cmd_plan(args):
         "--provider", args.provider,
         "--flow-model", args.flow_model,
         "--higgsfield-model", args.higgsfield_model,
+        "--edit-style", resolved_edit_style,
         "--editing-engine", args.editing_engine,
+        "--source-mode", raw_source_mode,
+        "--closing-mode", getattr(args, "closing_mode", "loop"),
         "--output", str(output_file),
         "--manifest", str(manifest_file),
     ]
+    if raw_visual_preset:
+        cmd.extend(["--visual-preset", raw_visual_preset])
     if args.parts is not None:
         cmd.extend(["--parts", str(args.parts)])
     if getattr(args, "blueprint", None):
@@ -640,10 +983,48 @@ def cmd_plan(args):
         framing_mode=args.framing,
         pip_source=args.pip_source,
         creator_mode=(args.mode == "creator"),
+        edit_style=resolved_edit_style,
+        visual_preset=raw_visual_preset,
+        source_mode=raw_source_mode,
     )
 
     state = inspect_project_state(target_dir)
+    if edit_style_decision is not None:
+        st_path = target_dir / "pipeline_state.json"
+        st_data = load_json_safe(st_path)
+        st_data["edit_style_decision"] = {
+            "status": edit_style_decision.get("status"),
+            "recommended_edit_style": edit_style_decision.get("recommended_edit_style"),
+            "recommended_visual_preset": edit_style_decision.get("recommended_visual_preset"),
+            "recommended_source_mode": edit_style_decision.get("recommended_source_mode"),
+            "recommended_block": edit_style_decision.get("recommended_block"),
+            "confidence": edit_style_decision.get("confidence"),
+            "needs_user_choice": edit_style_decision.get("needs_user_choice"),
+            "novel_style_detected": edit_style_decision.get("novel_style_detected"),
+            "discovery_action": edit_style_decision.get("discovery_action"),
+            "novel_style_candidate": edit_style_decision.get("novel_style_candidate"),
+            "channel_performance_hint": edit_style_decision.get("channel_performance_hint"),
+            "reasons": edit_style_decision.get("reasons", []),
+        }
+        save_json(st_path, st_data)
 
+    manifest_loaded = load_json_safe(manifest_file)
+    record_run_event(
+        "plan",
+        project_dir=target_dir,
+        payload={
+            "product_name": args.product_name,
+            "product_type": norm_type,
+            "edit_style": resolved_edit_style,
+            "hook_type": args.hook_type,
+            "provider": args.provider,
+            "model": args.flow_model if args.provider == "google_flow_browser" else args.higgsfield_model,
+            "parts_count": len(manifest_loaded.get("parts", [])),
+            "safety_notes_count": len(manifest_loaded.get("generation", {}).get("google_flow", {}).get("safety_notes", [])),
+        },
+    )
+
+    print(f"✅ Kurgu Formatı             : {resolved_edit_style} ({style_profile.get('route_label', resolved_edit_style)})")
     print(f"✅ Prompt paketi oluşturuldu : {rel_display(output_file)}")
     print(f"✅ Yapısal manifest          : {rel_display(manifest_file)}")
     print(f"✅ Kurgu manifesti           : {rel_display(cfg_path)}")
@@ -698,6 +1079,41 @@ def cmd_generate(args):
 
     manifest = load_json_safe(manifest_path)
     gen_cfg = manifest.get("generation", {})
+    edit_cfg = manifest.get("editing", {})
+    if not edit_cfg.get("aroll_clips_required", True):
+        style_id = edit_cfg.get("edit_style", "faceless_motion")
+        rel_dir = rel_display(target_dir)
+        voiceover_cmds = {
+            "list_curated_voices": "python3 video-edit/tools/voiceover.py --list-voices --voice-type curated",
+            "list_turkish_prebuilt": "python3 video-edit/tools/voiceover.py --list-voices --voice-type prebuilt --lang tr-TR",
+            "list_cloned_voices": "python3 video-edit/tools/voiceover.py --list-voices --voice-type replicated",
+            "synthesize_example": (
+                f"python3 video-edit/tools/voiceover.py {rel_dir}/script_tts.txt "
+                f"-o {rel_dir}/voice_gemini_raw.wav --provider gemini --voice-id puck --skip-pacing-adjust"
+            ),
+        }
+        msg = (
+            f"ℹ️ `{style_id}` rotası (%100 Faceless Motion) seçili — Google Flow A-Roll klibi gerektirmez. "
+            "Gemini 3.8 Flash TTS (hazır Google AI Studio stüdyo sesi ör. puck/kore/tr-tr-tutor-1 veya opsiyonel klon voice_...) "
+            "ve HyperFrames Tactile Paper-Cut kompozisyonu üzerinden ilerleyin."
+        )
+        if args.json:
+            print(
+                json.dumps(
+                    {
+                        "status": "NO_AROLL_CLIPS_REQUIRED",
+                        "edit_style": style_id,
+                        "message": msg,
+                        "voiceover_commands": voiceover_cmds,
+                    },
+                    ensure_ascii=False,
+                )
+            )
+        else:
+            print(msg)
+            print("   🎙️ Ses Seçimi (klonlama şart değil): " + voiceover_cmds["list_curated_voices"])
+            print("   🎙️ Ses Üretimi Örneği              : " + voiceover_cmds["synthesize_example"])
+        return 0
     provider = args.provider if args.provider != "auto" else gen_cfg.get("default_provider", "google_flow_browser")
     part_filter = parse_part_filter(args.parts)
 
@@ -742,12 +1158,18 @@ def cmd_generate(args):
     if provider == "google_flow_browser":
         flow_cfg = gen_cfg.get("google_flow", {})
         model = args.model or flow_cfg.get("model") or DEFAULT_FLOW_MODEL
+        target_url = getattr(args, "flow_url", None) or flow_cfg.get("url") or "https://flow.google.com"
+        if getattr(args, "flow_url", None):
+            gen_cfg.setdefault("google_flow", {})["url"] = target_url
+            manifest["generation"] = gen_cfg
+            save_json(manifest_path, manifest)
         job_packet = {
             "schema_version": "4.0",
             "status": "READY_FOR_BROWSER_AGENT",
             "provider": "google_flow_browser",
             "project_dir": str(target_dir),
-            "target_url": flow_cfg.get("url", "https://flow.google.com"),
+            "target_url": target_url,
+            "prefer_existing_project": True,
             "model": model,
             "fallback_model": flow_cfg.get("fallback_model", FALLBACK_FLOW_MODEL),
             "aspect_ratio": flow_cfg.get("aspect_ratio", "9:16"),
@@ -759,8 +1181,8 @@ def cmd_generate(args):
             "camera_lock_mode": "flexible",
             "requires_user_confirmation_before_submit": not args.execute,
             "verified_ui_protocol": [
-                "1. Open https://flow.google.com (if redirected to accounts.google.com or CAPTCHA appears, PAUSE and ask the user to sign in / verify in the browser pane, then resume in the same tab).",
-                "2. Create a New project (if a 'What's new' modal blocks interaction, reload the project page once).",
+                f"1. Open {target_url} (reuse an open/ready Google Flow project when provided or already carrying @scene_ref / @Me — NEVER create unnecessary New projects; if redirected to accounts.google.com or CAPTCHA appears, PAUSE and ask the user to sign in / verify in the browser pane, then resume in the same tab).",
+                "2. Keep using the open project if it already holds your reference images and start a 'New chat' in the right-hand Agent panel; only click 'New project' when starting a brand-new unrelated scene with no existing project (if a 'What's new' modal blocks interaction, reload the project page once).",
                 f"3. In the right-hand Agent panel ('Untitled session'), open Agent settings (gear icon) -> Video defaults -> select Model: '{model}' (fallback '{flow_cfg.get('fallback_model', FALLBACK_FLOW_MODEL)}'), Aspect Ratio: '{flow_cfg.get('aspect_ratio', '9:16')}', Outputs: x{int(flow_cfg.get('outputs_per_prompt', 1))}.",
                 "4. STRICT 1-CLIP-PER-TURN & COMPACT PROMPT RULE: Send ONLY ONE clip per browser subagent message (<~1,000 chars) via `generate_video_with_references` (note: `generate_video_with_first_frame` cannot combine `@Me` voice cloning).",
                 "5. DUAL-TAG ROLE SEPARATION: Attach @scene_ref for 100% background room, items/furniture, non-mirrored layout, character face & clothing lock (NEVER re-describe room objects in text) and @Me STRICTLY for VOICE CLONE ONLY; include 'STRICTLY NO on-screen text, NO subtitles, NO captions.'",
@@ -1035,6 +1457,205 @@ def _detect_clip_vad_onset(clip_path: Path, threshold_db: float = -26.0) -> floa
         tmp_wav.unlink(missing_ok=True)
 
 
+def _load_workspace_gemini_key() -> str:
+    """Reads GEMINI_API_KEY from environment or WORKSPACE_ROOT/.env without logging secrets."""
+    env_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if env_key:
+        return env_key
+    env_file = WORKSPACE_ROOT / ".env"
+    if env_file.exists():
+        for raw_line in env_file.read_text(encoding="utf-8", errors="ignore").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            if k.strip() == "GEMINI_API_KEY":
+                return v.strip().strip('"').strip("'")
+    return ""
+
+
+def _build_verify_comparison_jpeg(ref_bgr, frames_with_ts) -> bytes:
+    """Composes a 4-panel horizontal comparison sheet: [REFERENCE PHOTO | CLIP t=... frames]."""
+    import cv2
+    import numpy as np
+
+    tw, th = 360, 640
+    header_h = 34
+    panels = [("REFERENCE PHOTO", ref_bgr)] + [(f"CLIP @ {ts:.2f}s", fr) for ts, fr in frames_with_ts[:3]]
+    canvas = np.full((th + header_h, len(panels) * tw, 3), 18, dtype=np.uint8)
+    for idx, (label, img_bgr) in enumerate(panels):
+        x0 = idx * tw
+        resized = cv2.resize(img_bgr, (tw, th), interpolation=cv2.INTER_AREA)
+        canvas[header_h:, x0 : x0 + tw] = resized
+        bg_col = (24, 110, 60) if idx == 0 else (35, 40, 48)
+        cv2.rectangle(canvas, (x0, 0), (x0 + tw - 1, header_h - 1), bg_col, -1)
+        cv2.putText(canvas, label, (x0 + 12, 24), cv2.FONT_HERSHEY_SIMPLEX, 0.65, (255, 255, 255), 2, cv2.LINE_AA)
+    ok, buf = cv2.imencode(".jpg", canvas, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+    if not ok:
+        raise RuntimeError("Failed to encode verification comparison JPEG.")
+    return buf.tobytes()
+
+
+def _run_gemini_vision_hallucination_audit(
+    ref_bgr,
+    frames_with_ts,
+    camera_lock: str = "flexible",
+    model: str = "gemini-3.8-flash",
+    timeout_s: int = 40,
+) -> dict:
+    """
+    Directly compares generated video clip frames against the reference scene photo using Gemini Vision.
+    Detects:
+      1. Character / face / hairstyle / jawline drift (e.g., Flow @Me Avatar likeness overriding SceneRef).
+      2. Hallucinated background props, shelves, monitors, mics, mirrored layout, or AI on-screen text.
+      3. Clothing changes or excessive zoom/framing breaks.
+    """
+    api_key = _load_workspace_gemini_key()
+    if not api_key:
+        return {"enabled": False, "status": "SKIPPED_NO_API_KEY"}
+
+    sheet_bytes = _build_verify_comparison_jpeg(ref_bgr, frames_with_ts)
+    b64_img = base64.b64encode(sheet_bytes).decode("ascii")
+
+    prompt = (
+        "You are an ultra-strict Visual Continuity & Anti-Hallucination Film Inspector.\n"
+        "The image shows 4 side-by-side panels:\n"
+        "- Panel 1 (green header): REFERENCE PHOTO (the ground-truth person, hair, jawline, clothing, lighting, background).\n"
+        "- Panels 2, 3, 4: Sampled frames from a newly AI-generated talking-head video clip.\n\n"
+        "Compare Panels 2-4 strictly against Panel 1. Check ESPECIALLY for Avatar likeness bleed "
+        "(did the video subtly replace the reference person's hair height/shape, hairline, eye shape, nose, jawline, "
+        "or head width with a slightly different persona/avatar?), clothing changes, unrequested tight crop, "
+        "invented background objects (shelves, speakers, mics, plants, frames, AI text), or flipped layout.\n"
+        f"Camera policy: '{camera_lock}' ("
+        + (
+            "Deliberate camera-angle or shot-scale variations across parts (e.g., side/overhead vs front/closer framing) ARE WELCOME as viewer-attention pattern interrupts — mark verdict='PASS' and background_and_objects_match >= 72 as long as wall lighting polarity, existing room materials/items, and speaker face/hair/clothing match Panel 1 with ZERO hallucinated extra objects and ZERO horizontal wall mirror flip."
+            if camera_lock == "flexible"
+            else "Strict camera framing match required: flag noticeable camera angle or desk-orientation shifts."
+        )
+        + ")\n\n"
+        "Be strictly objective and harsh: if the generated hair shape, hairline, or facial proportions visibly drift from Panel 1 "
+        "(so a viewer could tell it's slightly a different face/haircut blend), set character_drift_detected=true, "
+        "character_identity_match <= 74, and verdict='FAIL'.\n"
+        "Also evaluate face-to-face delivery engagement across Panels 2-4: does the speaker show active lens gaze, subtle facial expression shifts, and animated hand/body movement rather than a stiff mannequin stare?\n\n"
+        "Return ONLY valid JSON matching this schema:\n"
+        "{\n"
+        '  "verdict": "PASS" | "FAIL",\n'
+        '  "character_identity_match": 0-100,\n'
+        '  "hair_and_facial_structure_match": 0-100,\n'
+        '  "clothing_match": 0-100,\n'
+        '  "background_and_objects_match": 0-100,\n'
+        '  "framing_consistency": 0-100,\n'
+        '  "interactive_engagement_score": 0-100,\n'
+        '  "expressive_delivery_detected": boolean,\n'
+        '  "character_drift_detected": boolean,\n'
+        '  "hallucinations_detected": ["short string items or empty"],\n'
+        '  "diagnosis_tr": "1-2 concise sentences in Turkish explaining exact comparison findings"\n'
+        "}"
+    )
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    payload = {
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {"text": prompt},
+                    {"inline_data": {"mime_type": "image/jpeg", "data": b64_img}},
+                ],
+            }
+        ],
+        "generationConfig": {
+            "temperature": 0.1,
+            "responseMimeType": "application/json",
+        },
+    }
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json", "x-goog-api-key": api_key},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            raw = json.loads(resp.read().decode("utf-8"))
+        text = raw["candidates"][0]["content"]["parts"][0]["text"]
+        parsed = json.loads(text)
+        parsed["enabled"] = True
+        parsed["model"] = model
+        parsed["status"] = "ANALYZED"
+        return parsed
+    except Exception as exc:
+        return {"enabled": True, "status": "ERROR", "error": str(exc)}
+
+
+def _evaluate_flexible_angle_acceptance(
+    *,
+    camera_lock: str,
+    is_flat_backdrop_ref: bool,
+    ref_lr_luma_diff: float,
+    avg_clip_lr_diff: float,
+    avg_left_lab: float,
+    avg_lr_lab: float,
+    avg_bg_lab: float,
+    avg_hsv_corr: float,
+    avg_mirror_lab: float,
+    avg_bottom_ssim: float,
+    avg_bottom_flip_ssim: float,
+    polarity_score: float,
+    min_hsv_corr: float,
+    min_char_score: float,
+    gemini_vision: dict,
+) -> tuple[bool, bool]:
+    """
+    Evaluates horizontal mirroring and hallucination-free camera-angle variation (#57).
+    Returns `(layout_mirrored, angle_variation_accepted)`.
+    """
+    if is_flat_backdrop_ref:
+        return False, False
+
+    lr_lighting_reversed = bool(abs(ref_lr_luma_diff) >= 25.0 and (avg_clip_lr_diff * ref_lr_luma_diff < -150.0))
+    mirror_lab_swapped = bool(avg_mirror_lab > avg_left_lab + 0.12 and avg_mirror_lab > 0.38)
+    bottom_desk_flipped = bool(avg_bottom_flip_ssim > avg_bottom_ssim + 0.15 and avg_bottom_flip_ssim > 0.45)
+
+    vision_analyzed = gemini_vision.get("status") == "ANALYZED"
+    vis_hallucinations = [str(x).strip() for x in (gemini_vision.get("hallucinations_detected") or []) if str(x).strip()]
+    vision_clean_for_angle = bool(
+        vision_analyzed
+        and str(gemini_vision.get("verdict", "")).upper() == "PASS"
+        and not bool(gemini_vision.get("character_drift_detected", False))
+        and len(vis_hallucinations) == 0
+        and float(gemini_vision.get("character_identity_match", 0)) >= min_char_score
+        and float(gemini_vision.get("background_and_objects_match", 0)) >= 70.0
+    )
+    walls_not_mirrored = bool(
+        (not lr_lighting_reversed)
+        and (not mirror_lab_swapped)
+        and (abs(ref_lr_luma_diff) < 25.0 or polarity_score >= 0.70)
+    )
+    ignore_bottom_flip = bool(
+        camera_lock == "flexible"
+        and bottom_desk_flipped
+        and (
+            vision_clean_for_angle
+            or (abs(ref_lr_luma_diff) >= 25.0 and walls_not_mirrored and avg_mirror_lab <= avg_left_lab)
+        )
+    )
+    layout_mirrored = bool(
+        lr_lighting_reversed
+        or mirror_lab_swapped
+        or (bottom_desk_flipped and not ignore_bottom_flip)
+    )
+    angle_variation_accepted = bool(
+        camera_lock == "flexible"
+        and not layout_mirrored
+        and vision_clean_for_angle
+        and walls_not_mirrored
+        and avg_lr_lab >= 0.65
+        and (bottom_desk_flipped or avg_bg_lab < 0.68 or avg_hsv_corr < min_hsv_corr or avg_bottom_ssim < 0.38)
+    )
+    return layout_mirrored, angle_variation_accepted
+
+
 def cmd_verify_part(args):
     """
     HARD PART-BY-PART ROOM, ITEM, CHARACTER & ACOUSTIC CONTINUITY GATE.
@@ -1108,6 +1729,20 @@ def cmd_verify_part(args):
     right_bg = np.zeros((th, tw), dtype=np.uint8)
     right_bg[: int(th * 0.65), int(tw * 0.65) :] = 255
 
+    # Flat/minimalist studio backdrop detection: measure upper headroom & outer top corners (avoids shoulder overlap)
+    upper_bg_mask = np.zeros((th, tw), dtype=bool)
+    upper_bg_mask[: int(th * 0.22), :] = True
+    upper_bg_mask[: int(th * 0.50), : int(tw * 0.16)] = True
+    upper_bg_mask[: int(th * 0.50), int(tw * 0.84) :] = True
+    ref_bg_lab_mean = ref_lab[upper_bg_mask].mean(axis=0)
+    ref_bg_ab_mean = ref_bg_lab_mean[1:3]
+    ref_bg_luma_std = float(ref_gray[upper_bg_mask].std())
+    ref_bg_edge_density = float((ref_edges[upper_bg_mask] > 0).mean())
+    is_flat_backdrop_ref = bool(ref_bg_luma_std < 12.0 and ref_bg_edge_density < 0.030)
+    bg_delta_e_scores = []
+    bg_ab_delta_e_scores = []
+    clip_bg_edge_densities = []
+
     def _lab_hist(lab_img, mask_u8):
         h = cv2.calcHist([lab_img], [0, 1, 2], mask_u8, [8, 8, 8], [0, 256, 0, 256, 0, 256])
         cv2.normalize(h, h)
@@ -1143,6 +1778,11 @@ def cmd_verify_part(args):
         fr_lab = cv2.cvtColor(fr_rs, cv2.COLOR_BGR2LAB)
         fr_edges = cv2.Canny(fr_gray.astype(np.uint8), 50, 150).astype(np.float32)
 
+        fr_up_lab_mean = fr_lab[upper_bg_mask].mean(axis=0)
+        bg_delta_e_scores.append(float(np.linalg.norm(fr_up_lab_mean - ref_bg_lab_mean)))
+        bg_ab_delta_e_scores.append(float(np.linalg.norm(fr_up_lab_mean[1:3] - ref_bg_ab_mean)))
+        clip_bg_edge_densities.append(float((fr_edges[upper_bg_mask] > 0).mean()))
+
         bg_ssim_scores.append(_compute_ssim_gray(ref_gray[bg_mask], fr_gray[bg_mask]))
         full_ssim_scores.append(_compute_ssim_gray(ref_gray, fr_gray))
         bottom_ssim_scores.append(_compute_ssim_gray(ref_bottom, fr_gray[bottom_y:, :]))
@@ -1165,6 +1805,10 @@ def cmd_verify_part(args):
         denom = float(np.linalg.norm(r_e) * np.linalg.norm(f_e))
         edge_corr_scores.append(float(np.dot(r_e, f_e) / denom) if denom > 0 else 0.0)
 
+    avg_bg_delta_e = round(float(np.mean(bg_delta_e_scores)), 2)
+    avg_bg_ab_delta_e = round(float(np.mean(bg_ab_delta_e_scores)), 2)
+    avg_clip_edge_density = round(float(np.mean(clip_bg_edge_densities)), 4)
+
     avg_bg_ssim = round(float(np.mean(bg_ssim_scores)), 3)
     avg_full_ssim = round(float(np.mean(full_ssim_scores)), 3)
     avg_bottom_ssim = round(float(np.mean(bottom_ssim_scores)), 3)
@@ -1185,14 +1829,15 @@ def cmd_verify_part(args):
     else:
         polarity_score = 1.0
 
-    layout_mirrored = bool(
-        (abs(ref_lr_luma_diff) >= 25.0 and (avg_clip_lr_diff * ref_lr_luma_diff < -150.0))
-        or (avg_mirror_lab > avg_left_lab + 0.12 and avg_mirror_lab > 0.38)
-        or (avg_bottom_flip_ssim > avg_bottom_ssim + 0.15 and avg_bottom_flip_ssim > 0.45)
-    )
-
-    if camera_lock == "strict":
-        fidelity_score = round(
+    if is_flat_backdrop_ref:
+        # Solid/editorial backdrops: evaluate chroma consistency (ΔE_ab) + background edge emptiness
+        chroma_sim = max(0.0, min(1.0, 1.0 - (avg_bg_ab_delta_e / 22.0)))
+        luma_sim = max(0.0, min(1.0, 1.0 - (avg_bg_delta_e / 65.0)))
+        edge_limit = max(0.045, ref_bg_edge_density * 2.5)
+        edge_sim = 1.0 if avg_clip_edge_density <= edge_limit else max(0.0, 1.0 - avg_clip_edge_density * 8.0)
+        bg_fidelity_score = round(100.0 * (0.45 * chroma_sim + 0.20 * luma_sim + 0.35 * edge_sim), 1)
+    elif camera_lock == "strict":
+        bg_fidelity_score = round(
             100.0 * (
                 0.35 * max(0.0, min(1.0, avg_bg_ssim))
                 + 0.30 * max(0.0, min(1.0, avg_hsv_corr))
@@ -1204,7 +1849,7 @@ def cmd_verify_part(args):
     else:
         # Flexible camera-angle mode (DEFAULT): allows angle/shot-size variation ONLY when
         # room surface palette (HSV), L/R wall/shelf zones (LAB), and directional polarity all hold!
-        fidelity_score = round(
+        bg_fidelity_score = round(
             100.0 * (
                 0.35 * max(0.0, min(1.0, avg_lr_lab))
                 + 0.25 * max(0.0, min(1.0, avg_bg_lab))
@@ -1214,11 +1859,45 @@ def cmd_verify_part(args):
             1,
         )
 
+    # Direct Gemini Vision Multimodal Character & Hallucination Comparison (Ref Photo vs Clip Frames)
+    vision_mode = getattr(args, "vision", "auto") or "auto"
+    vision_model = getattr(args, "vision_model", "gemini-3.8-flash") or "gemini-3.8-flash"
+    min_char_score = float(getattr(args, "min_character", 70.0) or 70.0)
+    gemini_vision = {"enabled": False, "status": "DISABLED"}
+    if vision_mode in ("auto", "on"):
+        gemini_vision = _run_gemini_vision_hallucination_audit(
+            ref_bgr, frames, camera_lock=camera_lock, model=vision_model
+        )
+
+    fidelity_score = bg_fidelity_score
+    if gemini_vision.get("status") == "ANALYZED":
+        char_score = float(gemini_vision.get("character_identity_match", 100.0))
+        vis_bg = float(gemini_vision.get("background_and_objects_match", 100.0))
+        vis_cloth = float(gemini_vision.get("clothing_match", 100.0))
+        fidelity_score = round(0.40 * bg_fidelity_score + 0.35 * char_score + 0.15 * vis_bg + 0.10 * vis_cloth, 1)
+
     root_causes = []
     remediations = []
     min_lr_lab = getattr(args, "min_lr_lab", 0.72)
     min_bottom_ssim = getattr(args, "min_bottom_ssim", 0.38)
     effective_min_fidelity = args.min_fidelity if args.min_fidelity is not None else (72.0 if camera_lock == "flexible" else 55.0)
+    layout_mirrored, angle_variation_accepted = _evaluate_flexible_angle_acceptance(
+        camera_lock=camera_lock,
+        is_flat_backdrop_ref=is_flat_backdrop_ref,
+        ref_lr_luma_diff=ref_lr_luma_diff,
+        avg_clip_lr_diff=avg_clip_lr_diff,
+        avg_left_lab=avg_left_lab,
+        avg_lr_lab=avg_lr_lab,
+        avg_bg_lab=avg_bg_lab,
+        avg_hsv_corr=avg_hsv_corr,
+        avg_mirror_lab=avg_mirror_lab,
+        avg_bottom_ssim=avg_bottom_ssim,
+        avg_bottom_flip_ssim=avg_bottom_flip_ssim,
+        polarity_score=polarity_score,
+        min_hsv_corr=args.min_hsv_corr,
+        min_char_score=min_char_score,
+        gemini_vision=gemini_vision,
+    )
 
     if layout_mirrored:
         root_causes.append(
@@ -1230,7 +1909,17 @@ def cmd_verify_part(args):
             "Prompta kesin non-mirrored düzen kilidi ekle (DO NOT flip or mirror) ve oda nesnelerini metinde tarif etme."
         )
 
-    if camera_lock == "strict":
+    if is_flat_backdrop_ref:
+        if avg_bg_ab_delta_e > 16.0 or avg_clip_edge_density > max(0.045, ref_bg_edge_density * 2.5):
+            root_causes.append(
+                f"ROOM_DETAILS_OR_ITEMS_DRIFT (flat_studio_chroma_de={avg_bg_ab_delta_e}, edge_density={avg_clip_edge_density}): "
+                "Minimalist/düz stüdyo arka planına ekstra eşya/raf/mikrofon veya farklı duvar rengi halüsinasyonu karışmış!"
+            )
+            remediations.append(
+                "Prompta 'plain matte studio background, ZERO props, shelves, microphones, or furniture' kilidini koru ve "
+                "`@Me` avatarının arka planı ezmesine izin verme."
+            )
+    elif camera_lock == "strict":
         if avg_bg_ssim < args.min_bg_ssim or avg_hsv_corr < args.min_hsv_corr or avg_bottom_ssim < min_bottom_ssim:
             root_causes.append(
                 f"CAMERA_ANGLE_OR_ROOM_DRIFT (bg_ssim={avg_bg_ssim} < {args.min_bg_ssim}, "
@@ -1244,10 +1933,13 @@ def cmd_verify_part(args):
             ])
     else:
         if (
-            avg_lr_lab < min_lr_lab
-            or avg_bg_lab < 0.68
-            or avg_hsv_corr < args.min_hsv_corr
-            or (abs(ref_lr_luma_diff) >= 25.0 and polarity_score < 0.65)
+            not angle_variation_accepted
+            and (
+                avg_lr_lab < min_lr_lab
+                or avg_bg_lab < 0.68
+                or avg_hsv_corr < args.min_hsv_corr
+                or (abs(ref_lr_luma_diff) >= 25.0 and polarity_score < 0.65)
+            )
         ):
             root_causes.append(
                 f"ROOM_DETAILS_OR_ITEMS_DRIFT (avg_lr_lab={avg_lr_lab} < {min_lr_lab}, "
@@ -1260,45 +1952,98 @@ def cmd_verify_part(args):
                 "Klip karesiyle referans fotoğrafı obje-obje kıyasla (referansta olmayan TEK BİR ekstra eşya/raf/monitör/hoparlör varsa klibi reddet).",
             ])
 
+    # Enforce Direct Gemini Vision Character Identity & Hallucination Gate
+    if vision_mode == "on" and gemini_vision.get("status") in ("SKIPPED_NO_API_KEY", "ERROR"):
+        root_causes.append(
+            f"GEMINI_VISION_UNAVAILABLE ({gemini_vision.get('status')}): Direct Gemini comparison requested (--vision on) but failed: "
+            f"{gemini_vision.get('error', 'GEMINI_API_KEY missing')}."
+        )
+        remediations.append("`.env` içinde geçerli `GEMINI_API_KEY` bulunduğunu ve ağ bağlantısını doğrula.")
+    elif gemini_vision.get("status") == "ANALYZED":
+        char_id = float(gemini_vision.get("character_identity_match", 0))
+        vis_bg = float(gemini_vision.get("background_and_objects_match", 0))
+        vis_verdict = str(gemini_vision.get("verdict", "PASS")).upper()
+        drift_flag = bool(gemini_vision.get("character_drift_detected", False))
+        diag = gemini_vision.get("diagnosis_tr", "")
+        if drift_flag or char_id < min_char_score or vis_verdict == "FAIL":
+            root_causes.append(
+                f"CHARACTER_IDENTITY_DRIFT_OR_VISION_FAIL (verdict={vis_verdict}, char_match={char_id}, "
+                f"bg_match={vis_bg}, drift={drift_flag}): {diag}"
+            )
+            remediations.extend([
+                "Promptta `AUDIO VOICE CLONE ONLY — NEVER copy face, hairstyle, or head shape from @Me` kuralını güçlendir; karakterin saç hacmi ve yüz hatlarını `@<SahneRef>`'e kilitle.",
+                "`@Me` avatarı referans yüzü bozmaya devam ederse klibi yalnızca `@<SahneRef>` ile görsel olarak üretip sesi Gemini 3.8 Flash TTS (`voiceover.py`) ile besle veya klibi yenile.",
+            ])
+        elif vis_bg < 65.0:
+            root_causes.append(
+                f"GEMINI_HALLUCINATION_DETECTED (bg_match={vis_bg} < 65, items={gemini_vision.get('hallucinations_detected', [])}): {diag}"
+            )
+            remediations.append("Referansta olmayan ekstra obje/ekipman/metin halüsinasyonu için promptu sadeleştir ve klibi yenile.")
+        if gemini_vision.get("expressive_delivery_detected") is False and float(gemini_vision.get("interactive_engagement_score", 100)) < 45.0:
+            remediations.append(
+                "LOW_INTERACTIVE_ENGAGEMENT (#55): Konuşmacı yüz/el ifadesi donuk çıktı; diyaloga `:` es'i ve 2-vuruşlu göğüs hizası jest ekleyip klibi yenile."
+            )
+
     if not info["has_audio"]:
         root_causes.append("MISSING_AUDIO: Klipte ses kanalı yok.")
         remediations.append("Flow ayarlarında 'Return silent videos' kapalı olduğundan emin ol.")
 
-    if not (7.5 <= info["duration"] <= 10.5):
-        root_causes.append(f"DURATION_OUT_OF_RANGE: Klip süresi {info['duration']:.2f}s (hedef 7.5–10.5s).")
+    clip_manifest = load_json_safe(clip_path.parent / "prompts.json")
+    clip_config = load_json_safe(clip_path.parent / "video_config.json")
+    is_real_cam_clip = (getattr(args, "source_mode", "auto") == "real_camera") or _is_real_camera_mode(clip_manifest, clip_config)
+    if not is_real_cam_clip and not (5.8 <= info["duration"] <= 10.5):
+        root_causes.append(f"DURATION_OUT_OF_RANGE: Klip süresi {info['duration']:.2f}s (hedef 5.8–10.5s).")
         remediations.append("Modelin 8-10s video modunda (Omni 1.2 Flash) çalıştığını doğrula.")
+    elif is_real_cam_clip and info["duration"] < 3.0:
+        root_causes.append(f"DURATION_TOO_SHORT: Gerçek kamera klibi çok kısa ({info['duration']:.2f}s).")
+        remediations.append("Gerçek kamera klibinin kesintisiz konuşmayı içerdiğinden emin ol.")
 
     if vad_onset > 0.45:
         root_causes.append(f"EXCESSIVE_SPEECH_ONSET_LAG: Fiziksel konuşma {vad_onset:.2f}s'de başlıyor (>0.45s).")
         remediations.append("Promptta 'Start speaking immediately at 00:00.00 with zero delay' direktifini güçlendir veya Auto-VAD trim uygula.")
 
-    passed = (len(root_causes) == 0) and (fidelity_score >= effective_min_fidelity)
+    effective_pass_floor = (
+        args.min_fidelity
+        if args.min_fidelity is not None
+        else (68.0 if angle_variation_accepted else effective_min_fidelity)
+    )
+    passed = (len(root_causes) == 0) and (fidelity_score >= effective_pass_floor)
     if not passed and not root_causes:
-        root_causes.append(f"LOW_FIDELITY_SCORE: Genel oda/eşya tutarlılık skoru {fidelity_score}/100 < {effective_min_fidelity}.")
-        remediations.append("Görsel kareyi referans fotoğrafla obje-obje kıyasla; tek bir uydurulmuş eşya/raf/duvar değişimi varsa parçayı yenile.")
+        root_causes.append(f"LOW_FIDELITY_SCORE: Genel oda/karakter tutarlılık skoru {fidelity_score}/100 < {effective_pass_floor}.")
+        remediations.append("Görsel kareyi referans fotoğrafla obje-obje ve yüz-yüz kıyasla; tek bir uydurulmuş eşya veya yüz kayması varsa parçayı yenile.")
 
     report = {
         "clip": str(clip_path),
         "reference": str(ref_path),
         "camera_lock": camera_lock,
+        "backdrop_mode": "flat_editorial_studio" if is_flat_backdrop_ref else "multi_object_room",
         "camera_angle_policy": (
-            "CAMERA_ANGLE_VARIATION_ALLOWED: Camera framing/angle may vary across parts, "
-            "but background room details, furniture/items, non-mirrored layout, and reference character/clothing MUST strictly match."
-            if camera_lock == "flexible"
-            else "STRICT_CAMERA_LOCK: Exact pixel-aligned camera angle, room geometry, and desk placement enforced."
+            "ANGLE_VARIATION_ACCEPTED (#57): Deliberate camera/desk angle variation accepted cleanly because room polarity holds and Gemini Vision detected ZERO hallucinations or character drift."
+            if angle_variation_accepted
+            else (
+                "CAMERA_ANGLE_VARIATION_ALLOWED: Camera framing/angle may vary across parts, "
+                "but background room details, furniture/items, non-mirrored layout, and reference character/clothing MUST strictly match."
+                if camera_lock == "flexible"
+                else "STRICT_CAMERA_LOCK: Exact pixel-aligned camera angle, room geometry, and desk placement enforced."
+            )
         ),
         "passed": passed,
         "block_next_part": not passed,
         "fidelity_score": fidelity_score,
-        "min_fidelity": effective_min_fidelity,
+        "bg_fidelity_score": bg_fidelity_score,
+        "min_fidelity": effective_pass_floor,
+        "gemini_vision_audit": gemini_vision,
         "metrics": {
             "bg_lab_corr": avg_bg_lab,
+            "bg_delta_e": avg_bg_delta_e,
+            "clip_bg_edge_density": avg_clip_edge_density,
             "left_lab_corr": avg_left_lab,
             "right_lab_corr": avg_right_lab,
             "avg_lr_lab": avg_lr_lab,
             "polarity_score": polarity_score,
             "mirror_lab_corr": avg_mirror_lab,
             "layout_mirrored": layout_mirrored,
+            "angle_variation_accepted": angle_variation_accepted,
             "bg_ssim": avg_bg_ssim,
             "full_ssim": avg_full_ssim,
             "bottom_ssim": avg_bottom_ssim,
@@ -1310,15 +2055,42 @@ def cmd_verify_part(args):
             "vad_onset_s": vad_onset,
         },
         "mandatory_visual_eye_qa": [
-            "OBJECT-BY-OBJECT DIFF: List EVERY item visible in the clip background (shelves, books, speakers, monitors, mics, desk, wall panels). Does ANY item appear that is NOT in the reference photo? If YES -> INSTANT REJECT!",
-            "SHELF & WALL FIDELITY: Exact same shelf count, book orientation (horizontal vs vertical), wall color/molding, and lighting?",
-            "NON-MIRRORED LAYOUT & SINGLETON OBJECTS: Piano/mic/desk on exact same side with ZERO duplicates or separate hallucinated desks?",
-            "CHARACTER & CLOTHING: Exact same face, hair, and t-shirt graphic with ZERO AI-rendered on-screen text/captions?",
-            "Note: Subtle camera-angle / shot-size variation is ALLOWED ONLY when all 4 checks above pass 100%.",
+            "CHARACTER & FACE IDENTITY: Same hairline/hair volume, eyes, nose, jawline, mustache/goatee as SceneRef (zero @Me Avatar likeness bleed)?",
+            "OBJECT-BY-OBJECT DIFF: List EVERY item visible in the clip background. Does ANY item appear that is NOT in the reference photo? If YES -> INSTANT REJECT!",
+            "SHELF & WALL FIDELITY: Exact same background surfaces, wall color, and lighting?",
+            "NON-MIRRORED LAYOUT & CLOTHING: Same shirt/collar/logo and ZERO AI-rendered on-screen text/captions?",
         ],
         "root_causes": root_causes,
         "remediations": remediations,
     }
+
+    # Extract machine-readable error codes, persist per-part report, and record telemetry
+    error_codes = []
+    for rc_msg in root_causes:
+        m_code = re.match(r"([A-Z0-9_]+)", str(rc_msg).strip())
+        if m_code:
+            error_codes.append(m_code.group(1))
+    report["error_codes"] = error_codes
+
+    try:
+        save_json(clip_path.parent / f"verify_{clip_path.stem}.json", report)
+    except Exception:
+        pass
+
+    record_run_event(
+        "verify_part",
+        project_dir=clip_path.parent,
+        payload={
+            "clip": clip_path.name,
+            "camera_lock": camera_lock,
+            "passed": passed,
+            "fidelity_score": fidelity_score,
+            "bg_fidelity_score": bg_fidelity_score,
+            "vad_onset_s": vad_onset,
+            "vision_status": gemini_vision.get("status"),
+            "error_codes": error_codes,
+        },
+    )
 
     if args.json:
         print(json.dumps(report, indent=2, ensure_ascii=False))
@@ -1327,12 +2099,29 @@ def cmd_verify_part(args):
         print(f"🔎 PART ODA/EŞYA/KARAKTER KAPISI ({camera_lock.upper()}): {clip_path.name} vs {ref_path.name}")
         print("=" * 72)
         print(f"• Sonuç                  : {'✅ GEÇTİ (Sonraki parçaya geçilebilir)' if passed else '⛔ ENGELLENDİ (Sonraki parçaya GEÇME!)'}")
-        print(f"• Oda & Eşya Skoru       : {fidelity_score}/100 (Eşik: >= {effective_min_fidelity})")
-        print(f"• Oda LAB / HSV / Polar. : L/R_LAB={avg_lr_lab} | BG_LAB={avg_bg_lab} | HSV={avg_hsv_corr} | Polarite={polarity_score} | Aynalama={layout_mirrored}")
-        print(f"• Piksel SSIM (Referans) : BG_SSIM={avg_bg_ssim} | Alt_SSIM={avg_bottom_ssim} | Kenar={avg_edge_corr}")
+        print(f"• Bileşik Tutarlılık     : {fidelity_score}/100 (ArkaPlan={bg_fidelity_score}, Eşik>={effective_min_fidelity})")
+        if is_flat_backdrop_ref:
+            print(f"• Düz Stüdyo Fonu        : ΔE={avg_bg_delta_e} | KenarYoğunluğu={avg_clip_edge_density}")
+        else:
+            print(f"• Oda LAB / HSV / Polar. : L/R_LAB={avg_lr_lab} | BG_LAB={avg_bg_lab} | HSV={avg_hsv_corr} | Polarite={polarity_score} | Aynalama={layout_mirrored}")
+        if gemini_vision.get("status") == "ANALYZED":
+            eng_txt = (
+                f" | Etkileşim={gemini_vision.get('interactive_engagement_score')}/100"
+                if gemini_vision.get("interactive_engagement_score") is not None
+                else ""
+            )
+            print(
+                f"• Gemini Vision ({gemini_vision.get('model')}): Verdict={gemini_vision.get('verdict')} | "
+                f"Karakter={gemini_vision.get('character_identity_match')}/100 | "
+                f"Kıyafet={gemini_vision.get('clothing_match')}/100 | "
+                f"Oda={gemini_vision.get('background_and_objects_match')}/100{eng_txt} | "
+                f"Drift={gemini_vision.get('character_drift_detected')}"
+            )
+            if gemini_vision.get("diagnosis_tr"):
+                print(f"  ↳ Tanı                 : {gemini_vision['diagnosis_tr']}")
+        else:
+            print(f"• Gemini Vision          : {gemini_vision.get('status')}")
         print(f"• Süre / Fiziksel VAD    : {info['duration']:.2f}s | Konuşma başlangıcı: {vad_onset:.3f}s")
-        if camera_lock == "flexible":
-            print("• Kamera Açısı İstisnası : ✅ Açık (açı değişebilir; oda, eşya ve karakter %100 aynı kalmalı)")
         if root_causes:
             print("\n⚠️ TESPİT EDİLEN KÖK NEDENLER:")
             for rc in root_causes:
@@ -1359,6 +2148,11 @@ def cmd_check_raw(args):
         print(f"❌ Klasörde hiç ham video (.mp4/.mov) bulunamadı: {disp_target}")
         return 1
 
+    manifest_path = target_dir / "prompts.json"
+    manifest = load_json_safe(manifest_path) if manifest_path.exists() else {}
+    config = load_json_safe(target_dir / "video_config.json")
+    is_real_camera = _is_real_camera_mode(manifest, config)
+
     report_items = []
     all_passed = True
     total_duration = 0.0
@@ -1371,7 +2165,7 @@ def cmd_check_raw(args):
             continue
         dur = info["duration"]
         total_duration += dur
-        is_dur_ok = (7.5 <= dur <= 10.5)
+        is_dur_ok = (dur >= 5.0) if is_real_camera else (5.8 <= dur <= 10.5)
         is_dim_ok = (info["height"] >= info["width"])
         if not is_dur_ok:
             all_passed = False
@@ -1387,9 +2181,7 @@ def cmd_check_raw(args):
         })
 
     # Update manifest verification statuses if present
-    manifest_path = target_dir / "prompts.json"
     if manifest_path.exists():
-        manifest = load_json_safe(manifest_path)
         item_map = {it["file"]: it for it in report_items}
         for part in manifest.get("parts", []):
             tf = part.get("target_file", f"part{part['part_number']}.mp4")
@@ -1402,6 +2194,7 @@ def cmd_check_raw(args):
     if getattr(args, "json", False):
         print(json.dumps({
             "project_dir": disp_target,
+            "source_mode": "real_camera" if is_real_camera else "ai_clips",
             "all_passed": all_passed,
             "total_duration": round(total_duration, 2),
             "clips": report_items,
@@ -1409,9 +2202,10 @@ def cmd_check_raw(args):
         return 0
 
     print(f"\n🔍 [Aşama 2/3] Ham Video Parçaları Doğrulanıyor: {disp_target}")
-    print(f"Bulunan dosya sayısı: {len(mp4_files)}")
+    print(f"Bulunan dosya sayısı: {len(mp4_files)} | Mod: {'real_camera (Tek Çekim/Uzun Kamera)' if is_real_camera else 'ai_clips (Omni 8-10s)'}")
     print("-" * 78)
-    print(f"{'Dosya Adı':<16} | {'Süre (sn)':<10} | {'Çözünürlük':<12} | {'Ses':<8} | {'Omni 1.2 / 8-10s'}")
+    hdr_col = "Tek Çekim / Kamera" if is_real_camera else "Omni 1.2 / 8-10s"
+    print(f"{'Dosya Adı':<16} | {'Süre (sn)':<10} | {'Çözünürlük':<12} | {'Ses':<8} | {hdr_col}")
     print("-" * 78)
     for it in report_items:
         if it.get("error"):
@@ -1419,7 +2213,10 @@ def cmd_check_raw(args):
             continue
         dim = f"{it['width']}x{it['height']}"
         has_audio = "Var" if it["has_audio"] else "YOK"
-        dur_status = "🟢 UYGUN" if it["is_duration_ok"] else f"⚠️ {it['duration']:.1f}s (hedef 8-10s)"
+        if is_real_camera:
+            dur_status = "🟢 UYGUN (Gerçek Kamera)" if it["is_duration_ok"] else f"⚠️ {it['duration']:.1f}s (çok kısa)"
+        else:
+            dur_status = "🟢 UYGUN" if it["is_duration_ok"] else f"⚠️ {it['duration']:.1f}s (hedef 8-10s)"
         print(f"{it['file']:<16} | {it['duration']:<10.2f} | {dim:<12} | {has_audio:<8} | {dur_status}")
     print("-" * 78)
     print(f"Toplam Süre: {total_duration:.2f} saniye (Tahmini kurgu sonrası: {total_duration * 0.95:.1f}s)")
@@ -1430,10 +2227,11 @@ def cmd_check_raw(args):
         print("ℹ️ icon.png bulunamadı (kurgu motoru dinamik rozet veya logosuz mod kullanacak).")
 
     if all_passed:
-        print("\n🎉 TÜM PARÇALAR OMNİ 1.2 FLASH / VEO KISITLARINI KARŞILIYOR!")
+        ok_msg = "TÜM KAMERA KLİPLERİ HAZIR VE DOĞRULANDI!" if is_real_camera else "TÜM PARÇALAR OMNİ 1.2 FLASH / VEO KISITLARINI KARŞILIYOR!"
+        print(f"\n🎉 {ok_msg}")
         print(f"👉 Sonraki Adım: python3 skills/video-create-orchestrator/scripts/orchestrate.py run --dir {disp_target}")
     else:
-        print("\n⚠️ Bazı parçalar 8-10s sınırının dışında veya yatay formatta; kurgu motoru yine de otomatik ölçekleyip işleyebilir.")
+        print("\n⚠️ Bazı parçalar süre sınırının dışında veya yatay formatta; kurgu motoru yine de otomatik ölçekleyip işleyebilir.")
     return 0
 
 
@@ -1479,9 +2277,19 @@ def cmd_audit(args):
         return 1
 
     print(f"\n📊 [Aşama 5] Viralite & Algoritma Denetimi: {video_path.name}")
-    cmd = [sys.executable, str(VIRALITY_SCRIPT), str(video_path)]
-    if getattr(args, "script", None):
-        cmd.extend(["--script", str(Path(args.script).resolve())])
+    eval_out_dir = Path("/tmp/virality_eval") / f"{video_path.stem}_{int(time.time())}"
+    target_dir = resolve_target_dir(args.dir) if getattr(args, "dir", None) else video_path.parent
+    cmd = [sys.executable, str(VIRALITY_SCRIPT), str(video_path), "--output-dir", str(eval_out_dir)]
+    script_arg = getattr(args, "script", None)
+    if script_arg:
+        sp = Path(script_arg)
+        cmd.extend(["--script", str(sp.resolve()) if sp.exists() else str(script_arg)])
+    else:
+        auto_script = discover_project_script(target_dir, video_path)
+        if auto_script:
+            cmd.extend(["--script", str(auto_script.resolve())])
+    if getattr(args, "weights", None):
+        cmd.extend(["--weights", str(args.weights)])
     if args.json:
         cmd.append("--json")
 
@@ -1491,61 +2299,194 @@ def cmd_audit(args):
         return 1
 
     score, parsed = parse_virality_score(stdout)
+    deep_report_path = eval_out_dir / "virality_deep_report.json"
+    deep_data = load_json_safe(deep_report_path)
+    if deep_data:
+        parsed = deep_data
+        if score is None:
+            score = deep_data.get("virality_evaluation", {}).get("composite_virality_score")
+
+    min_s = getattr(args, "min_score", 90)
+    passed_gate = bool(score is not None and score >= min_s)
+    diagnostics = extract_audit_diagnostic_codes(parsed, min_score=min_s)
+    diag_codes = [d["code"] for d in diagnostics]
+
+    edit_style_str = ""
     if getattr(args, "dir", None):
-        target_dir = resolve_target_dir(args.dir)
         target_dir.mkdir(parents=True, exist_ok=True)
+        inferred_style, _ = infer_project_edit_style(
+            target_dir,
+            load_json_safe(target_dir / "prompts.json"),
+            load_json_safe(target_dir / "video_config.json"),
+        )
+        edit_style_str = inferred_style
         save_json(target_dir / "virality_report.json", {
             "audited_at": datetime.now().isoformat(timespec="seconds"),
             "video_file": rel_display(video_path),
             "composite_score": score,
-            "min_virality_score": getattr(args, "min_score", 90),
-            "passed": (score is not None and score >= getattr(args, "min_score", 90)),
+            "min_virality_score": min_s,
+            "passed": passed_gate,
+            "diagnostic_codes": diagnostics,
             "details": parsed,
         })
-        inspect_project_state(target_dir, min_virality_score=getattr(args, "min_score", 90))
+        inspect_project_state(target_dir, min_virality_score=min_s)
+
+    record_run_event(
+        "audit",
+        project_dir=target_dir,
+        payload={
+            "video_file": video_path.name,
+            "edit_style": edit_style_str,
+            "composite_score": score,
+            "min_virality_score": min_s,
+            "passed": passed_gate,
+            "error_codes": diag_codes,
+        },
+    )
 
     print(stdout)
     if score is not None and not args.json:
-        min_s = getattr(args, "min_score", 90)
-        if score >= min_s:
+        if passed_gate:
             print(f"🏆 VİRALLİK KAPISI GEÇİLDİ: {score}/100 (>= {min_s})")
         else:
-            print(f"⚠️ VİRALLİK KAPISI ALTINDA: {score}/100 (Hedef: >= {min_s}) — kanca/boşluk/tempo iyileştirmesi önerilir.")
+            print(f"⚠️ VİRALLİK KAPISI ALTINDA: {score}/100 (Hedef: >= {min_s}) — teşhisler: {', '.join(diag_codes) or 'yok'}")
+    return 0
+
+
+def _render_hyperframes_and_finalize(
+    target_dir: Path,
+    comp_dir: Path,
+    out_mp4: Path,
+    style_crf: int,
+    enable_de_ai: bool,
+    render_flags: list = None,
+    enable_de_ai_noise: bool = True,
+) -> int:
+    """Renders a HyperFrames composition (faceless_motion, hybrid_talking_head_motion, or threejs_diorama) with disk/GPU flags and De-AI sterilization."""
+    try:
+        free_gb = shutil.disk_usage(str(VIDEO_EDIT_DIR)).free / (1024 ** 3)
+    except Exception:
+        free_gb = 20.0
+
+    raw_mp4 = out_mp4 if not enable_de_ai else target_dir / f"{out_mp4.stem}_raw.mp4"
+    cmd = ["npx", "hyperframes", "render", str(comp_dir), "--fps", "30", "--quality", "high", "--output", str(raw_mp4)]
+    for fl in (render_flags or []):
+        if fl and fl not in cmd:
+            cmd.insert(3, str(fl))
+    if free_gb < 10.0:
+        cmd.insert(3, "--low-memory-mode")
+        print(f"💾 Düşük disk ({free_gb:.1f} GB < 10 GB) algılandı — `--low-memory-mode` otomatik eklendi.")
+
+    print(f"🎞️ [Aşama 4] HyperFrames Render Başlatılıyor ({rel_display(comp_dir)}): {' '.join(cmd)}")
+    code, stdout, stderr = run_cmd(cmd, cwd=str(VIDEO_EDIT_DIR))
+    if stdout:
+        print(stdout)
+    if code != 0:
+        print(f"❌ HyperFrames render hatası: {stderr}")
+        return 1
+
+    if enable_de_ai:
+        if str(VIDEO_EDIT_DIR) not in sys.path:
+            sys.path.insert(0, str(VIDEO_EDIT_DIR))
+        from core.post_processor import MasterPostProcessor, MediaType
+        MasterPostProcessor.finalize(
+            rendered_video=raw_mp4,
+            output_video=out_mp4,
+            media_type=MediaType.SYNTHETIC_AI,
+            enable_de_ai=True,
+            enable_noise=bool(enable_de_ai_noise),
+            enable_audio_filter=True,
+            verify=True,
+            preset="medium",
+            crf=int(style_crf or 19),
+            cleanup_intermediates=[raw_mp4],
+        )
     return 0
 
 
 def cmd_assemble(args):
-    """Dual-engine assembly: UniversalViralEngine v6.4 (FFmpeg/Whisper/De-AI) OR HyperFrames."""
+    """Multi-format assembly: UniversalViralEngine v6.5 (talking_head_hud / talking_head_pip) OR HyperFrames (faceless_motion / hybrid_talking_head_motion / threejs_diorama)."""
     input_video = getattr(args, "input_video", None)
     target_dir_arg = getattr(args, "dir", None)
     engine = getattr(args, "engine", "auto")
+    req_edit_style = getattr(args, "edit_style", "auto")
 
     target_dir = resolve_target_dir(target_dir_arg) if target_dir_arg else None
     manifest = load_json_safe(target_dir / "prompts.json") if target_dir else {}
-    if engine == "auto":
-        if target_dir and ((target_dir / "hyperframes.json").exists() or (target_dir / "index.html").exists()):
-            engine = "hyperframes"
-        else:
-            engine = manifest.get("editing", {}).get("recommended_engine", "viral_engine")
+    config = load_json_safe(target_dir / "video_config.json") if target_dir else {}
 
-    if engine == "hyperframes":
+    if req_edit_style and req_edit_style != "auto":
+        edit_style = normalize_edit_style(req_edit_style)
+        edit_profile = get_edit_style_profile(edit_style)
+    else:
+        edit_style, edit_profile = infer_project_edit_style(target_dir, manifest, config)
+
+    comp_dir = find_hyperframes_comp_dir(target_dir)
+    if engine == "auto":
+        if comp_dir is not None:
+            engine = "hybrid" if (target_dir and list_raw_clips(target_dir)) else "hyperframes"
+        else:
+            engine = manifest.get("editing", {}).get("recommended_engine") or edit_profile.get("engine", "viral_engine")
+
+    if engine in ("hyperframes", "hybrid"):
         if not target_dir or not target_dir.exists():
-            print("❌ HyperFrames render için geçerli bir `--dir` proje klasörü gereklidir.")
+            print("❌ HyperFrames / Hibrit render için geçerli bir `--dir` proje klasörü gereklidir.")
             return 1
-        if not ((target_dir / "index.html").exists() or (target_dir / "hyperframes.json").exists()):
-            print(f"⚠️ `{rel_display(target_dir)}` içinde henüz HyperFrames kompozisyonu (`index.html`) yok. Önce `/hyperframes` skiliyle kompozisyonu derleyin.")
+        if comp_dir is None:
+            visual_preset = _project_visual_preset(manifest, config)
+            if (engine == "hybrid" or edit_style == "hybrid_talking_head_motion") and visual_preset == "split_graphic_talking_head":
+                print(
+                    f"⚠️ `{rel_display(target_dir)}` içinde `split_graphic_talking_head` HyperFrames kompozisyonu (`index.html` veya `composition/index.html`) bulunamadı.\n"
+                    "   Split-Graphic Hazırlık Checklist:\n"
+                    "   (1) Başlangıç bloğu olarak `video-edit/motion/blocks/story-arc-chart/story-arc-chart.html` şablonunu projenin `composition/index.html` içine kopyalayıp özelleştirin,\n"
+                    "   (2) Üst ~%68 karanlık grafik tuvalini, orta 1-2 kelimelik merkez altyazıyı ve alt `64,1320,952x520` (border-radius: 28px) konuşmacı kutusunu (veya tam ekran konuşmacı kesmelerini) bağlayın,\n"
+                    "   (3) Gerçek kamera (`raw_talk.mp4`) varsa `/talking-head-recut` ile dead-air temizleyip yeniden deneyin."
+                )
+            elif engine == "hybrid" or edit_style == "hybrid_talking_head_motion":
+                print(
+                    f"⚠️ `{rel_display(target_dir)}` içinde `hybrid_talking_head_motion` HyperFrames kompozisyonu (`index.html` veya `composition/index.html`) bulunamadı.\n"
+                    "   Hibrit Checklist: (1) part*.mp4 kliplerini ~0.167s pre-roll budayıp `-g 30 -keyint_min 30` ile `composition/assets/aroll_stitched.mp4` birleştirin,\n"
+                    "   (2) Layer 1 (`#aroll-stage`: tam `floor((D - 1/30)*30)/30` kapanış, `#loop-frame0-img` yok) + Layer 2 (`#aroll-overlays`) + Layer 3 (`#broll-world`: `#FAF6EC` `*_diecut.png`) kurgulayın,\n"
+                    "   (3) Jump-cut flash yerine `z:44-45` senkron el değiştirme geçişleri + `65ms` `#beat-glaze` kullanın ve tekrar çalıştırın."
+                )
+            elif edit_profile.get("scaffold_hint"):
+                print(
+                    f"⚠️ `{rel_display(target_dir)}` içinde henüz `{edit_style}` HyperFrames kompozisyonu (`index.html` veya `composition/index.html`) yok.\n"
+                    f"   Kurulum ipucu: {edit_profile['scaffold_hint']}"
+                )
+            else:
+                print(
+                    f"⚠️ `{rel_display(target_dir)}` içinde henüz HyperFrames kompozisyonu (`index.html` veya `composition/index.html`) yok.\n"
+                    "   `faceless_motion` için `video-edit/tools/voiceover.py` (hazır Google AI Studio sesi ör. `--voice-id puck` / `kore` / `tr-tr-tutor-1` "
+                    "veya opsiyonel `voice_...` klon) ile dış ses + 6 sahneli Tactile Paper-Cut kompozisyonu oluşturun."
+                )
             return 2
-        out_mp4 = Path(args.output) if getattr(args, "output", None) else (target_dir / "final_reels.mp4")
-        cmd = ["npx", "hyperframes", "render", str(target_dir), "--output", str(out_mp4)]
-        print(f"🎞️ [Aşama 4] HyperFrames Render Başlatılıyor: {' '.join(cmd)}")
-        code, stdout, stderr = run_cmd(cmd, cwd=str(VIDEO_EDIT_DIR))
-        if stdout:
-            print(stdout)
-        if code != 0:
-            print(f"❌ HyperFrames render hatası: {stderr}")
-            return 1
+
+        out_mp4 = (
+            Path(args.output)
+            if getattr(args, "output", None)
+            else (target_dir / default_output_filename(target_dir, config, manifest))
+        )
+        cfg_style = config.get("style") if isinstance(config.get("style"), dict) else {}
+        cfg_crf = cfg_style.get("crf")
+        style_crf = int(
+            cfg_crf
+            if cfg_crf is not None
+            else (19 if engine == "hyperframes" else edit_profile.get("default_crf", 19))
+        )
+        rc = _render_hyperframes_and_finalize(
+            target_dir=target_dir,
+            comp_dir=comp_dir,
+            out_mp4=out_mp4,
+            style_crf=style_crf,
+            enable_de_ai=not getattr(args, "no_de_ai", False),
+            render_flags=list(edit_profile.get("render_flags") or []),
+            enable_de_ai_noise=bool(edit_profile.get("de_ai_noise_default", True)),
+        )
+        if rc != 0:
+            return rc
         inspect_project_state(target_dir)
-        print(f"\n✅ HyperFrames çıktısı hazır: {rel_display(out_mp4)}")
+        print(f"\n✅ {edit_style} (`{engine}`) çıktısı hazır: {rel_display(out_mp4)}")
         return 0
 
     python_bin = VIDEO_EDIT_DIR / ".venv/bin/python"
@@ -1601,6 +2542,8 @@ def cmd_assemble(args):
         cmd.extend(["--cta-title", args.cta_title])
     if getattr(args, "output", None):
         cmd.extend(["--output", args.output])
+    elif target_dir:
+        cmd.extend(["--output", str((target_dir / default_output_filename(target_dir, config, manifest)).resolve())])
     if getattr(args, "grade", None):
         cmd.extend(["--grade", args.grade])
     if getattr(args, "no_de_ai", False):
@@ -1633,7 +2576,7 @@ def cmd_assemble(args):
 
 
 def cmd_run(args):
-    """One-command autonomous post-clip lifecycle: optional ingest -> check-raw -> assemble -> audit."""
+    """One-command autonomous post-clip lifecycle: optional ingest -> check-raw -> assemble -> audit -> closed-loop auto-refine."""
     target_dir = resolve_target_dir(args.dir)
     if not target_dir.exists():
         print(f"❌ Proje klasörü bulunamadı: {target_dir}")
@@ -1659,15 +2602,17 @@ def cmd_run(args):
             print(f"   - [{item['key']}] {item['ask_user']}")
         return 2
 
-    if state["missing_parts"] or not state["present_parts"]:
+    aroll_required = state.get("aroll_clips_required", True)
+    if aroll_required and (state["missing_parts"] or not state["present_parts"]) and not state.get("has_hyperframes_composition"):
         print(f"⚠️ Eksik ham video parçaları var: {state['missing_parts'] or 'hiç klip yok'}")
         print(f"👉 Önce Aşama 2 üretimini çalıştırın:\n   {state['next_command']}")
         return 2
 
-    # 1. check-raw
-    rc = cmd_check_raw(argparse.Namespace(dir=str(target_dir), json=False))
-    if rc != 0:
-        return rc
+    # 1. check-raw (only when raw camera/AI parts exist and are required)
+    if aroll_required and state["present_parts"]:
+        rc = cmd_check_raw(argparse.Namespace(dir=str(target_dir), json=False))
+        if rc != 0:
+            return rc
 
     # 2. assemble
     assemble_ns = argparse.Namespace(
@@ -1675,6 +2620,7 @@ def cmd_run(args):
         input_video=None,
         config=None,
         engine=args.engine,
+        edit_style=getattr(args, "edit_style", "auto"),
         mode=args.mode,
         brand=args.brand,
         color=args.color,
@@ -1699,15 +2645,490 @@ def cmd_run(args):
         print("⚠️ Kurgu tamamlandı ancak çıktı dosyası otomatik tespit edilemedi; `--output` yolunu kontrol edin.")
         return 0
 
+    resolved_script = getattr(args, "script", None)
+    if not resolved_script:
+        auto_script = discover_project_script(target_dir, rendered)
+        if auto_script:
+            resolved_script = str(auto_script)
+
     audit_ns = argparse.Namespace(
         video=str(rendered),
         file=None,
         dir=str(target_dir),
-        script=None,
+        script=resolved_script,
+        weights=getattr(args, "weights", "auto"),
         min_score=args.min_score,
         json=False,
     )
-    return cmd_audit(audit_ns)
+    audit_rc = cmd_audit(audit_ns)
+    if audit_rc != 0:
+        return audit_rc
+
+    # 4. Closed-Loop Deterministic Auto-Refine (when score < min_score)
+    max_rounds = int(getattr(args, "max_refine_rounds", 2) or 0)
+    if max_rounds <= 0:
+        return 0
+
+    comp_dir = find_hyperframes_comp_dir(target_dir)
+    non_rendered_raw = [
+        c for c in list_raw_clips(target_dir)
+        if not rendered or c.resolve() != rendered.resolve()
+    ]
+    is_hyperframes_only = (
+        comp_dir is not None
+        and (
+            assemble_ns.engine == "hyperframes"
+            or not aroll_required
+            or (assemble_ns.engine == "auto" and not non_rendered_raw)
+        )
+    )
+
+    applied_action_history = set()
+    refinement_history = []
+    for round_idx in range(1, max_rounds + 1):
+        vrep = load_json_safe(target_dir / "virality_report.json")
+        prev_score = vrep.get("composite_score")
+        if prev_score is None or prev_score >= args.min_score:
+            break
+
+        diagnostics = vrep.get("diagnostic_codes") or extract_audit_diagnostic_codes(vrep, min_score=args.min_score)
+        fixable = [d for d in diagnostics if d.get("auto_fixable")]
+        round_actions = []
+
+        cfg_path = target_dir / "video_config.json"
+        cfg_data = load_json_safe(cfg_path)
+        cfg_dirty = False
+
+        for diag in fixable:
+            act = diag.get("action")
+            if act == "trim_leading_dead_air" and "trim_leading_dead_air" not in applied_action_history:
+                p1_clip = target_dir / "part1.mp4"
+                onset_val = float(diag.get("value") or 0.0)
+                if p1_clip.exists() and onset_val > 0.15:
+                    trim_res = trim_leading_dead_air(p1_clip, onset_val, fps=30, backup=True)
+                    if trim_res.get("trimmed"):
+                        applied_action_history.add("trim_leading_dead_air")
+                        round_actions.append(f"trim_leading_dead_air({trim_res['trimmed_sec']}s)")
+                elif onset_val > 0.15:
+                    hf_audio = discover_hyperframes_master_audio(target_dir)
+                    if hf_audio is not None:
+                        trim_res = trim_leading_dead_air_audio(hf_audio, onset_val, fps=30, backup=True)
+                        if trim_res.get("trimmed"):
+                            applied_action_history.add("trim_leading_dead_air")
+                            round_actions.append(f"trim_leading_dead_air_audio({hf_audio.name}:{trim_res['trimmed_sec']}s)")
+            elif act == "enable_tighten_gaps" and "enable_tighten_gaps" not in applied_action_history:
+                if is_hyperframes_only:
+                    # Pure HyperFrames compositions ignore video_config.json tighten_gaps and shifting internal WAV timing
+                    # without re-syncing dialogue_timings.json would break subtitle/lip-sync alignment.
+                    continue
+                assemble_ns.tighten_gaps = True
+                if cfg_data:
+                    cfg_data["tighten_gaps"] = True
+                    cfg_data["silence_gap_threshold_ms"] = 360
+                    cfg_dirty = True
+                applied_action_history.add("enable_tighten_gaps")
+                round_actions.append("enable_tighten_gaps(360ms)")
+            elif act == "enforce_ebur128" and "enforce_ebur128" not in applied_action_history:
+                assemble_ns.no_de_ai = False
+                if cfg_data:
+                    cfg_data.setdefault("audio", {})["target_lufs"] = -14.0
+                    cfg_data.setdefault("audio", {})["true_peak"] = -1.5
+                    cfg_dirty = True
+                applied_action_history.add("enforce_ebur128")
+                round_actions.append("enforce_ebur128(-14LUFS)")
+
+        if not round_actions:
+            record_run_event(
+                "auto_refine",
+                project_dir=target_dir,
+                payload={
+                    "round": round_idx,
+                    "before_score": prev_score,
+                    "after_score": prev_score,
+                    "applied_actions": [],
+                    "improved": False,
+                    "passed_after": False,
+                    "status": "manual_review_required",
+                    "error_codes": [d["code"] for d in diagnostics],
+                },
+            )
+            print(f"ℹ️ [Auto-Refine Tur {round_idx}] Kalan sorunlar deterministik otomatik düzeltme dışı ({', '.join(d['code'] for d in diagnostics) or 'yok'}).")
+            break
+
+        if cfg_dirty and cfg_data:
+            save_json(cfg_path, cfg_data)
+
+        print(f"\n🔁 [Auto-Refine Tur {round_idx}/{max_rounds}] Skor {prev_score} < {args.min_score} — uygulanan kalkanlar: {', '.join(round_actions)}")
+        rc_re = cmd_assemble(assemble_ns)
+        if rc_re != 0:
+            return rc_re
+
+        rendered = find_rendered_output(target_dir) or rendered
+        audit_ns.video = str(rendered)
+        rc_au = cmd_audit(audit_ns)
+        if rc_au != 0:
+            return rc_au
+
+        vrep_after = load_json_safe(target_dir / "virality_report.json")
+        after_score = vrep_after.get("composite_score")
+        improved = (after_score is not None and after_score > prev_score)
+        passed_after = (after_score is not None and after_score >= args.min_score)
+
+        entry = {
+            "round": round_idx,
+            "before_score": prev_score,
+            "after_score": after_score,
+            "applied_actions": round_actions,
+            "improved": improved,
+            "passed_after": passed_after,
+        }
+        refinement_history.append(entry)
+        record_run_event("auto_refine", project_dir=target_dir, payload=entry)
+
+        if passed_after:
+            print(f"🏆 [Auto-Refine Tur {round_idx}] Başarılı! Skor {prev_score} → {after_score}/100 (>= {args.min_score})")
+            break
+        if not improved:
+            print(f"🛑 [Auto-Refine Tur {round_idx}] Skor artmadı ({prev_score} → {after_score}); döngü durduruldu.")
+            break
+
+    if refinement_history:
+        st_path = target_dir / "pipeline_state.json"
+        st_data = load_json_safe(st_path)
+        st_data["refinement_history"] = refinement_history
+        save_json(st_path, st_data)
+
+    return 0
+
+
+def cmd_learn(args):
+    """Registers a new machine-readable guardrail in guardrails.json + concise self-learning-log.md entry."""
+    try:
+        res = register_learning_rule(
+            category=args.category,
+            pattern=args.pattern,
+            reason=args.reason,
+            replacement=args.replacement or "",
+            rule_id=args.rule_id or "",
+            learning_id=args.learning_id or "",
+            severity=args.severity,
+            label=args.label or "",
+            title=args.title or "",
+            append_log=not args.no_log,
+            test_sample=args.test_sample,
+        )
+    except ValueError as exc:
+        print(f"❌ Kural kaydı reddedildi: {exc}")
+        return 1
+
+    record_run_event(
+        "learn",
+        payload={
+            "category": res["category"],
+            "rule_id": res["rule_id"],
+            "learning_id": res["learning_id"],
+            "action": res["action"],
+        },
+    )
+
+    if args.json:
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+    else:
+        print(f"🧠 Self-Learning Kalkanı Kaydedildi [{res['action'].upper()}]: {res['rule_id']} ({res['learning_id']})")
+        print(f"   • Kategori : {res['category']}")
+        print(f"   • Dosya    : {res['guardrails_path']}")
+        print(f"   • Log MD   : {'güncellendi' if res['log_appended'] else 'atlanmış'}")
+        if res.get("sample_verification") is not None:
+            sv = res["sample_verification"]
+            print(f"   • Örnek Doğrulama: {'✅ EŞLEŞTİ' if sv.get('matched') else '⚠️ EŞLEŞMEDİ'}")
+    return 0
+
+
+def cmd_lint(args):
+    """Lints a project manifest, Flow prompt, or script against guardrails.json (optionally auto-fixing safe rewrites)."""
+    gr = load_guardrails()
+    if args.dir:
+        target_dir = resolve_target_dir(args.dir)
+        manifest_path = target_dir / "prompts.json"
+        if not manifest_path.exists():
+            print(f"❌ `{rel_display(manifest_path)}` bulunamadı.")
+            return 1
+        manifest = load_json_safe(manifest_path)
+        parts = manifest.get("parts", [])
+        results = []
+        any_violation = False
+        fixed_any = False
+
+        for p in parts:
+            p_num = int(p.get("part_number", 0))
+            has_ref = bool(p.get("scene_ref"))
+            lint_res = lint_flow_prompt(p.get("google_flow_prompt", ""), has_scene_ref=has_ref, guardrails=gr)
+            fix_info = None
+            if args.fix and (not lint_res["clean"]):
+                codes = []
+                if any("policy" in v.get("rule_id", "") or "policy" in v.get("message", "") for v in lint_res["violations"] + lint_res["warnings"]):
+                    codes.append("POLICY_REJECTED")
+                if any("halluc" in v.get("rule_id", "") or "room" in v.get("rule_id", "") for v in lint_res["violations"] + lint_res["warnings"]):
+                    codes.append("ROOM_DETAILS_OR_ITEMS_DRIFT")
+                fix_info = rewrite_prompt_for_retry(p, codes or ["ROOM_DETAILS_OR_ITEMS_DRIFT"], guardrails=gr)
+                if fix_info["changed"]:
+                    p["google_flow_prompt"] = fix_info["repaired_prompt"]
+                    p["guardrail_lint"] = fix_info["lint_after"]
+                    lint_res = fix_info["lint_after"]
+                    fixed_any = True
+            if not lint_res["passed"]:
+                any_violation = True
+            results.append({"part_number": p_num, "lint": lint_res, "fix": fix_info})
+
+        if fixed_any:
+            save_json(manifest_path, manifest)
+            job_path = target_dir / "flow_browser_job.json"
+            if job_path.exists():
+                job_data = load_json_safe(job_path)
+                by_num = {int(p["part_number"]): p["google_flow_prompt"] for p in parts}
+                for j in job_data.get("jobs", []):
+                    if int(j.get("part_number", 0)) in by_num:
+                        j["prompt"] = by_num[int(j["part_number"])]
+                save_json(job_path, job_data)
+
+        payload = {
+            "project": rel_display(target_dir),
+            "passed": not any_violation,
+            "fixed": fixed_any,
+            "parts": results,
+        }
+        if args.json:
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
+        else:
+            print(f"🛡️ Guardrails Lint: {rel_display(target_dir)} -> {'✅ PASS' if not any_violation else '⛔ VIOLATIONS'}")
+            for r in results:
+                lr = r["lint"]
+                print(f"   • Part {r['part_number']}: score={lr['score']}/100 | violations={len(lr['violations'])} | warnings={len(lr['warnings'])} | chars={lr['char_count']}")
+                for v in lr["violations"]:
+                    print(f"      ❌ [{v.get('rule_id')}] {v.get('message')}")
+                for w in lr["warnings"]:
+                    print(f"      ⚠️ [{w.get('rule_id')}] {w.get('message')}")
+        return 0 if not any_violation else 2
+
+    if args.prompt:
+        raw_p = Path(args.prompt).read_text(encoding="utf-8") if Path(args.prompt).exists() else args.prompt
+        lint_res = lint_flow_prompt(raw_p, has_scene_ref=args.has_scene_ref, guardrails=gr)
+        if args.json:
+            print(json.dumps(lint_res, indent=2, ensure_ascii=False))
+        else:
+            print(f"🛡️ Prompt Lint: {'✅ PASS' if lint_res['passed'] else '⛔ FAIL'} (score={lint_res['score']}/100, chars={lint_res['char_count']})")
+            for v in lint_res["violations"]:
+                print(f"   ❌ [{v.get('rule_id')}] {v.get('message')}")
+            for w in lint_res["warnings"]:
+                print(f"   ⚠️ [{w.get('rule_id')}] {w.get('message')}")
+        return 0 if lint_res["passed"] else 2
+
+    if args.script:
+        raw_s = Path(args.script).read_text(encoding="utf-8") if Path(args.script).exists() else args.script
+        sanitized, notes, findings = lint_and_sanitize_flow_dialogue(raw_s, apply_safe_rewrites=args.fix, guardrails=gr)
+        has_err = any(f.get("severity") == "error" for f in findings)
+        payload = {"passed": not has_err, "sanitized": sanitized, "notes": notes, "findings": findings}
+        if args.json:
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
+        else:
+            print(f"🛡️ Dialogue Lint: {'✅ PASS' if not has_err else '⛔ ERROR'} ({len(findings)} bulgu)")
+            for n in notes:
+                print(f"   • {n}")
+            if args.fix:
+                print(f"   → Güvenli metin: {sanitized}")
+        return 0 if not has_err else 2
+
+    print("❌ `--dir`, `--prompt` veya `--script` parametrelerinden birini belirtin.")
+    return 1
+
+
+def cmd_repair_prompt(args):
+    """Deterministically repairs a failed part's Flow prompt from verify-part / POLICY_REJECTED codes."""
+    target_dir = resolve_target_dir(args.dir)
+    manifest_path = target_dir / "prompts.json"
+    if not manifest_path.exists():
+        print(f"❌ `{rel_display(manifest_path)}` bulunamadı.")
+        return 1
+
+    manifest = load_json_safe(manifest_path)
+    part_num = int(args.part)
+    part_entry = next((p for p in manifest.get("parts", []) if int(p.get("part_number", 0)) == part_num), None)
+    if not part_entry:
+        print(f"❌ prompts.json içinde Part {part_num} bulunamadı.")
+        return 1
+
+    error_codes = []
+    for r in args.reason or []:
+        for tok in str(r).split(","):
+            if tok.strip():
+                error_codes.append(tok.strip().upper())
+
+    if not error_codes:
+        v_path = target_dir / f"verify_part{part_num}.json"
+        if v_path.exists():
+            v_rep = load_json_safe(v_path)
+            error_codes = list(v_rep.get("error_codes", []) or [])
+    if not error_codes:
+        error_codes = ["ROOM_DETAILS_OR_ITEMS_DRIFT"]
+
+    res = rewrite_prompt_for_retry(part_entry, error_codes)
+    res["part_number"] = part_num
+    res["error_codes"] = error_codes
+    res["dry_run"] = bool(args.dry_run)
+
+    if not args.dry_run and res["changed"]:
+        part_entry["google_flow_prompt"] = res["repaired_prompt"]
+        part_entry["guardrail_lint"] = res["lint_after"]
+        part_entry["last_repair"] = {
+            "at": datetime.now().isoformat(timespec="seconds"),
+            "error_codes": error_codes,
+            "applied_fixes": res["applied_fixes"],
+        }
+        save_json(manifest_path, manifest)
+
+        job_path = target_dir / "flow_browser_job.json"
+        if job_path.exists():
+            job_data = load_json_safe(job_path)
+            for j in job_data.get("jobs", []):
+                if int(j.get("part_number", 0)) == part_num:
+                    j["prompt"] = res["repaired_prompt"]
+            save_json(job_path, job_data)
+
+    record_run_event(
+        "repair_prompt",
+        project_dir=target_dir,
+        payload={
+            "part_number": part_num,
+            "error_codes": error_codes,
+            "changed": res["changed"],
+            "applied_fixes": res["applied_fixes"],
+        },
+    )
+
+    if args.json:
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+    else:
+        print(f"🔧 Prompt Onarımı (Part {part_num} | Nedenler: {', '.join(error_codes)})")
+        print(f"   • Değişti mi : {'✅ Evet' if res['changed'] else 'ℹ️ Zaten uyumlu'}")
+        for fix in res["applied_fixes"]:
+            print(f"   • Uygulanan  : {fix}")
+        print(f"   • Lint Skoru : {res['lint_after']['score']}/100")
+    return 0
+
+
+def cmd_log_metrics(args):
+    """Logs real post-publish social performance metrics into performance.json or bulk-imports CSV."""
+    if args.import_csv:
+        res = import_performance_csv(Path(args.import_csv), projects_root=PROJECTS_DIR)
+        if args.json:
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            print(f"📥 CSV Performans İçe Aktarımı: {res['imported_count']} kayıt eklendi, {res['skipped_count']} atlandı.")
+        return 0
+
+    if not args.dir:
+        print("❌ Tekil kayıt için `--dir` veya toplu aktarım için `--import-csv` belirtin.")
+        return 1
+
+    target_dir = resolve_target_dir(args.dir)
+    metrics = {
+        "platform": args.platform,
+        "views": args.views,
+        "likes": args.likes,
+        "comments": args.comments,
+        "shares": args.shares,
+        "saves": args.saves,
+        "dm_keywords": args.dm_keywords,
+        "avg_watch_sec": args.avg_watch_s,
+        "duration_sec": args.duration_s,
+        "retention_3s_pct": args.retention_3s,
+        "completion_pct": args.completion_pct,
+        "posted_at": args.posted_at,
+        "notes": args.notes,
+        "edit_style": args.edit_style,
+        "hook_archetype": args.hook_type,
+    }
+    rec = record_performance_metrics(target_dir, metrics)
+    if args.json:
+        print(json.dumps(rec, indent=2, ensure_ascii=False))
+    else:
+        print(f"📈 Yayın Performansı Kaydedildi: {rel_display(target_dir / 'performance.json')}")
+        print(f"   • Platform / Format : {rec['primary_platform']} | {rec['edit_style']} | hook={rec['hook_archetype']}")
+        print(f"   • Gerçek Endeks     : {rec['performance_index']}/100 (Tahmin: {rec['predicted_virality_score']})")
+        print(f"   • İzlenme / Yorum   : {rec['latest_metrics']['views']} izlenme · {rec['latest_metrics']['comments']} yorum · {rec['latest_metrics']['shares']} paylaşım")
+    return 0
+
+
+def cmd_calibrate(args):
+    """Computes Predicted-vs-Actual correlation, channel winners, and calibrated virality weights."""
+    proot = resolve_target_dir(args.projects_dir) if args.projects_dir else PROJECTS_DIR
+    res = compute_channel_calibration(
+        projects_root=proot,
+        min_samples=args.min_samples,
+        apply=args.apply,
+        force=args.force,
+    )
+    if args.json:
+        print(json.dumps(res, indent=2, ensure_ascii=False))
+    else:
+        print("=" * 72)
+        print(f"📐 KANAL GERÇEK PERFORMANS KALİBRASYONU (n={res['sample_count']} video)")
+        print("=" * 72)
+        pva = res["predicted_vs_actual"]
+        print(f"• Tahmin vs Gerçek : Pearson={pva['pearson']} | Spearman={pva['spearman']} (eşleşen={pva['paired_samples']})")
+        print(f"• Kanal Medyan     : {res['channel_median_views']} izlenme | Ort. Performans Endeksi={res['channel_avg_performance_index']}/100")
+        print(f"• Shrinkage Alpha  : {res['shrinkage_alpha']} (yeterli örnek >= {res['min_samples_required']}: {'✅' if res['sufficient_samples'] else '⚠️'})")
+        winners = res["channel_winners"]
+        if winners.get("by_edit_style"):
+            print("\n🏆 Format Kazananları (edit_style):")
+            for row in winners["by_edit_style"]:
+                print(f"   - {row['edit_style']}: endeks={row['avg_performance_index']}/100 | lift={row['lift_vs_channel_avg']}x | ort. {row['avg_views']} izlenme, {row['avg_comments']} yorum (n={row['samples']})")
+        if winners.get("by_hook_archetype"):
+            print("\n🎯 Kanca Kazananları (hook_archetype):")
+            for row in winners["by_hook_archetype"]:
+                print(f"   - {row['hook_archetype']}: endeks={row['avg_performance_index']}/100 | lift={row['lift_vs_channel_avg']}x | ort. {row['avg_views']} izlenme (n={row['samples']})")
+        print("\n⚖️ Önerilen Ağırlıklar:")
+        for k, v in res["weights"].items():
+            prior = res["default_weights"][k]
+            print(f"   - {k:<30}: {prior:.3f} -> {v:.4f}")
+        if res.get("saved_to"):
+            print(f"\n✅ Kalibre ağırlıklar kaydedildi ve aktifleştirildi: {res['saved_to']}")
+        elif args.apply and not res["sufficient_samples"]:
+            print(f"\n⚠️ Yetersiz örnek ({res['sample_count']} < {res['min_samples_required']}); zorlamak için `--force` kullanın.")
+        print("=" * 72)
+    return 0
+
+
+def cmd_telemetry(args):
+    """Prints self-learning run telemetry summary and recurring failure guardrail candidates."""
+    summary = summarize_telemetry(last_n=args.last)
+    if args.json:
+        print(json.dumps(summary, indent=2, ensure_ascii=False))
+    else:
+        print("=" * 72)
+        print(f"📡 SELF-LEARNING TELEMETRİ ÖZETİ ({summary['total_events']} olay)")
+        print("=" * 72)
+        vp = summary["verify_part"]
+        au = summary["audit"]
+        rf = summary["auto_refine"]
+        vp_rate = f"{vp['pass_rate_pct']}%" if vp["pass_rate_pct"] is not None else "N/A"
+        vp_fid = f"{vp['avg_fidelity']}" if vp["avg_fidelity"] is not None else "N/A"
+        au_rate = f"{au['pass_rate_pct']}%" if au["pass_rate_pct"] is not None else "N/A"
+        au_avg = f"{au['avg_score']}" if au["avg_score"] is not None else "N/A"
+        rf_rate = f"{rf['recovery_rate_pct']}%" if rf["recovery_rate_pct"] is not None else "N/A"
+        print(f"• verify-part  : {vp['passed']}/{vp['total']} geçti ({vp_rate}) | ort. fidelity={vp_fid}")
+        print(f"• audit        : {au['passed']}/{au['total']} geçti ({au_rate}) | ort. skor={au_avg}")
+        print(f"• auto-refine  : {rf['recovered']}/{rf['attempts']} iyileşme ({rf_rate})")
+        if summary["top_error_codes"]:
+            print("\n⚠️ En Sık Hata Kodları:")
+            for item in summary["top_error_codes"][:8]:
+                print(f"   - {item['code']}: {item['count']}x")
+        if summary["guardrail_candidates"]:
+            print("\n🧠 Yeni Kalkan Adayları (>=2 tekrar):")
+            for cand in summary["guardrail_candidates"]:
+                print(f"   - {cand['error_code']} ({cand['occurrences']}x): {cand['recommendation']}")
+        print("=" * 72)
+    return 0
 
 
 def cmd_analyze(args):
@@ -1750,6 +3171,8 @@ def cmd_analyze(args):
         cmd.extend(["--output", args.output])
     if getattr(args, "model", None):
         cmd.extend(["--model", args.model])
+    if getattr(args, "vision", None):
+        cmd.extend(["--vision", args.vision])
 
     code, stdout, stderr = run_cmd(cmd)
     if stdout:
@@ -1773,6 +3196,7 @@ def main():
     p_analyze.add_argument("--batch", "-b", help="Toplu analiz edilecek video klasörü (varsayılan: reference-videos/)")
     p_analyze.add_argument("--output", "-o", default="blueprints", help="Blueprint çıktı klasörü")
     p_analyze.add_argument("--model", "-m", default="base", help="Whisper model boyutu")
+    p_analyze.add_argument("--vision", choices=["auto", "on", "off"], default="auto", help="Gemini Vision görsel format DNA sınıflandırması (varsayılan: auto)")
     p_analyze.set_defaults(func=cmd_analyze)
 
     # 1. status
@@ -1791,9 +3215,12 @@ def main():
     p_plan.add_argument("--product-name", required=True, help="Ürün veya uygulama adı")
     p_plan.add_argument("--product-type", default="mobile_app", help="Ürün kategorisi (mobile_app, saas_web, automotive, ecommerce_physical, influencer_creator, education_course vb.)")
     p_plan.add_argument("--value-prop", required=True, help="Temel değer önerisi")
-    p_plan.add_argument("--parts", type=int, choices=[1, 2, 3, 4], default=None, help="Parça sayısı (blueprint'ten otomatik hesaplanır veya varsayılan 2)")
+    p_plan.add_argument("--parts", type=_parse_parts_arg, default=None, help="Parça sayısı (1-12; blueprint'ten otomatik hesaplanır veya varsayılan 2)")
+    p_plan.add_argument("--source-mode", choices=["auto", "ai_clips", "real_camera", "voiceover_tts"], default="auto", help="A-Roll çekim kaynağı: auto, ai_clips (Flow/Higgsfield), real_camera (gerçek kamera tek çekim), voiceover_tts")
+    p_plan.add_argument("--visual-preset", default="", help="Görsel preset (örn: split_graphic_talking_head, story_arc_dark_split)")
+    p_plan.add_argument("--closing-mode", choices=["loop", "clean_cta"], default="loop", help="Kapanış stratejisi: loop (sonsuz döngü) veya clean_cta (temiz arzu CTA)")
     p_plan.add_argument("--format", default="ugc_confession", help="Video formatı (auto, ugc_confession, fake_podcast, street_interview, green_screen vb.)")
-    p_plan.add_argument("--hook-type", default="contrarian", help="Kanca tipi (contrarian, numerical_outcome, curiosity_gap, pov_realism)")
+    p_plan.add_argument("--hook-type", default="contrarian", help="Kanca tipi (contrarian, numerical_outcome, curiosity_gap, pov_realism veya video-script-architect arketipleri)")
     p_plan.add_argument("--aspect-ratio", default="9:16", help="En-boy oranı (varsayılan: 9:16)")
     p_plan.add_argument("--character-profile", default="", help="Karakter / Influencer sabit tanımı")
     p_plan.add_argument("--scene-desc", default="", help="Mekan / dekorasyon sabit tanımı")
@@ -1815,10 +3242,11 @@ def main():
     p_plan.add_argument("--scene-ref", default="", help="Kayıtlı Google Flow sahne+karakter görseli etiketi (örn: @KARAKTER_VE_ODA_REFERANSI.png) — sıfır tekrar & halüsinasyon önleyici mod")
     p_plan.add_argument("--reference-image", action="append", default=[], help="Referans görsel yolu (birden fazla verilebilir)")
     p_plan.add_argument("--brand-color", default="#10B981", help="Marka vurgu rengi (hex)")
-    p_plan.add_argument("--framing", choices=["standard", "pip_facecam", "split_vertical"], default="standard", help="Kurgu çerçeveleme modu")
+    p_plan.add_argument("--framing", choices=["standard", "pip_facecam", "split_vertical", "split_graphic_bottom"], default="standard", help="Kurgu çerçeveleme modu")
     p_plan.add_argument("--pip-source", default="", help="PIP veya split-screen için ekran kaydı dosya adı")
     p_plan.add_argument("--mode", choices=["brand", "creator"], default="brand", help="Kurgu modu: brand veya creator")
-    p_plan.add_argument("--editing-engine", choices=["auto", "viral_engine", "hyperframes", "remotion"], default="auto", help="Tercih edilen kurgu motoru")
+    p_plan.add_argument("--edit-style", type=parse_edit_style_arg, default="auto", help="Kurgu edit tipi (auto, talking_head_hud, talking_head_pip, faceless_motion, hybrid_talking_head_motion, threejs_diorama)")
+    p_plan.add_argument("--editing-engine", choices=["auto", "viral_engine", "hyperframes", "hybrid", "remotion"], default="auto", help="Tercih edilen kurgu motoru")
     p_plan.add_argument("--dir", default=None, help="Özel proje klasörü yolu")
     p_plan.add_argument("--output", help="Özel prompt çıktı dosyası yolu")
     p_plan.set_defaults(func=cmd_plan)
@@ -1827,6 +3255,7 @@ def main():
     p_gen = subparsers.add_parser("generate", help="Aşama 2: Google Flow Browser iş paketi hazırla veya Higgsfield CLI ile klipleri üret")
     p_gen.add_argument("--dir", required=True, help="prompts.json içeren proje klasörü")
     p_gen.add_argument("--provider", choices=["auto", "google_flow_browser", "higgsfield_cli"], default="auto", help="Üretim motoru")
+    p_gen.add_argument("--flow-url", default=None, help="Açık/hazır Google Flow proje URL'si (örn: https://flow.google.com/u/0/project/<id> — #60)")
     p_gen.add_argument("--model", default=None, help="Model override (örn: 'Omni 1.2 Flash', 'Veo 3.1 - Lite', 'seedance_2_0')")
     p_gen.add_argument("--parts", default=None, help="Yalnızca belirli parçaları üret/yenile (örn: 1,2)")
     p_gen.add_argument("--dry-run", action="store_true", default=True, help="Varsayılan güvenli mod (maliyet tahmini / iş paketi)")
@@ -1855,6 +3284,10 @@ def main():
     p_vpart.add_argument("--min-bg-ssim", type=float, default=0.42, help="Strict modda minimum arka plan SSIM eşiği")
     p_vpart.add_argument("--min-bottom-ssim", type=float, default=0.38, help="Strict modda minimum alt-%30 masa SSIM eşiği")
     p_vpart.add_argument("--min-hsv-corr", type=float, default=0.50, help="Her iki modda zorunlu minimum arka plan HSV renk/yüzey korelasyonu (varsayılan: 0.50)")
+    p_vpart.add_argument("--vision", choices=["auto", "on", "off"], default="auto", help="Gemini multimodal model doğrudan referans karakter & halüsinasyon denetimi (varsayılan: auto)")
+    p_vpart.add_argument("--vision-model", default="gemini-3.8-flash", help="Karşılaştırma yapacak Gemini modeli (varsayılan: gemini-3.8-flash)")
+    p_vpart.add_argument("--min-character", type=float, default=70.0, help="Gemini Vision minimum karakter/yüz eşleşme skoru (varsayılan: 70.0)")
+    p_vpart.add_argument("--source-mode", choices=["auto", "ai_clips", "real_camera"], default="auto", help="Klip kaynağı (real_camera uzun çekimlerde 8-10s Omni üst sınırını esnetir)")
     p_vpart.add_argument("--json", action="store_true", help="JSON çıktısı")
     p_vpart.set_defaults(func=cmd_verify_part)
 
@@ -1870,6 +3303,7 @@ def main():
     p_audit.add_argument("--file", default=None, help="--video için takma ad (README uyumlu)")
     p_audit.add_argument("--dir", default=None, help="Raporun kaydedileceği proje klasörü (virality_report.json)")
     p_audit.add_argument("--script", default=None, help="Opsiyonel senaryo metin dosyası")
+    p_audit.add_argument("--weights", choices=["auto", "default", "calibrated"], default="auto", help="Skor ağırlık profili")
     p_audit.add_argument("--min-score", type=int, default=90, help="Virallik geçme eşiği (varsayılan: 90)")
     p_audit.add_argument("--json", action="store_true", help="JSON formatında çıktı")
     p_audit.set_defaults(func=cmd_audit)
@@ -1879,7 +3313,8 @@ def main():
     p_assemble.add_argument("--dir", default=None, help="Ham kliplerin bulunduğu klasör")
     p_assemble.add_argument("--input", "--video", dest="input_video", default=None, help="Tekil video dosyası")
     p_assemble.add_argument("--config", default=None, help="Özel video_config.json yolu")
-    p_assemble.add_argument("--engine", choices=["auto", "viral_engine", "hyperframes"], default="auto", help="Kurgu motoru seçimi")
+    p_assemble.add_argument("--engine", choices=["auto", "viral_engine", "hyperframes", "hybrid"], default="auto", help="Kurgu motoru seçimi")
+    p_assemble.add_argument("--edit-style", type=parse_edit_style_arg, default="auto", help="Kurgu edit tipi (auto, talking_head_hud, talking_head_pip, faceless_motion, hybrid_talking_head_motion, threejs_diorama)")
     p_assemble.add_argument("--mode", choices=["brand", "creator"], default="brand", help="Kurgu modu: brand veya creator")
     p_assemble.add_argument("--brand", default="", help="Marka veya ürün adı")
     p_assemble.add_argument("--color", default="", help="Marka ana vurgu rengi (hex)")
@@ -1895,21 +3330,100 @@ def main():
     p_assemble.add_argument("--tighten-gaps", action="store_true", help="Cümle içi 400ms üzeri ölü sessizlikleri sıkıştır")
     p_assemble.set_defaults(func=cmd_assemble)
 
-    # 6. run (autonomous end-to-end post-clip pipeline)
-    p_run = subparsers.add_parser("run", help="Tek komutla otonom akış: [ingest] -> check-raw -> assemble -> audit")
+    # 6. run (autonomous end-to-end post-clip pipeline + closed-loop auto-refine)
+    p_run = subparsers.add_parser("run", help="Tek komutla otonom akış: [ingest] -> check-raw -> assemble -> audit -> kapalı döngü auto-refine")
     p_run.add_argument("--dir", required=True, help="Proje klasörü")
     p_run.add_argument("--from", dest="from_paths", nargs="+", default=None, help="Önce bu kaynak(lar)dan klipleri içe aktar")
     p_run.add_argument("--since-minutes", type=int, default=60, help="İçe aktarmada son N dakika filtresi")
     p_run.add_argument("--move", action="store_true", help="İçe aktarmada taşı")
     p_run.add_argument("--overwrite", action="store_true", help="Mevcut kliplerin üzerine yaz")
-    p_run.add_argument("--engine", choices=["auto", "viral_engine", "hyperframes"], default="auto", help="Kurgu motoru")
+    p_run.add_argument("--engine", choices=["auto", "viral_engine", "hyperframes", "hybrid"], default="auto", help="Kurgu motoru")
+    p_run.add_argument("--edit-style", type=parse_edit_style_arg, default="auto", help="Kurgu edit tipi (auto, talking_head_hud, talking_head_pip, faceless_motion, hybrid_talking_head_motion, threejs_diorama)")
     p_run.add_argument("--mode", choices=["brand", "creator"], default="brand", help="Kurgu modu")
     p_run.add_argument("--brand", default="", help="Marka adı")
     p_run.add_argument("--color", default="", help="Marka rengi")
     p_run.add_argument("--output", "-o", default=None, help="Özel nihai çıktı yolu")
     p_run.add_argument("--tighten-gaps", action="store_true", default=True, help="Ölü boşlukları otomatik sıkıştır")
+    p_run.add_argument("--script", default=None, help="Opsiyonel senaryo dosyası (belirtilmezse proje içi script.txt/prompts.json/dialogue.json otomatik bulunur)")
+    p_run.add_argument("--weights", choices=["auto", "default", "calibrated"], default="auto", help="Skor ağırlık profili")
     p_run.add_argument("--min-score", type=int, default=90, help="Virallik geçme eşiği (varsayılan: 90)")
+    p_run.add_argument("--max-refine-rounds", type=int, default=2, help="Skor < min-score olursa kapalı döngü deterministik iyileştirme tur sayısı (0=kapalı, varsayılan: 2)")
     p_run.set_defaults(func=cmd_run)
+
+    # 7. learn (register new machine-readable guardrail + log entry)
+    p_learn = subparsers.add_parser("learn", help="Yeni öğrenmeyi guardrails.json'a kalıcı kural olarak işle ve self-learning-log.md'ye ekle")
+    p_learn.add_argument("--category", required=True, choices=[
+        "phonetic_rewrite", "policy_risk", "hallucination_trigger", "banned_action",
+        "banned_room_word", "first_2s_jargon", "mechanism_cta", "tech_calque", "custom"
+    ], help="Kalkan kategorisi")
+    p_learn.add_argument("--pattern", required=True, help="Regex deseni (veya mechanism_cta için tek kelime)")
+    p_learn.add_argument("--reason", required=True, help="Kök neden ve kalkan açıklaması")
+    p_learn.add_argument("--replacement", default="", help="Güvenli otomatik karşılık (opsiyonel)")
+    p_learn.add_argument("--id", dest="rule_id", default="", help="Benzersiz kural kimliği")
+    p_learn.add_argument("--learning-id", default="", help="Öğrenme numarası (örn: #36; boş bırakılırsa otomatik artar)")
+    p_learn.add_argument("--title", default="", help="self-learning-log.md başlığı")
+    p_learn.add_argument("--severity", choices=["warn", "error", "auto_fix"], default="warn", help="Kural şiddeti")
+    p_learn.add_argument("--label", default="", help="first_2s_jargon için etiket")
+    p_learn.add_argument("--test-sample", default=None, help="Yeni kuralı anında doğrulayacak örnek metin")
+    p_learn.add_argument("--no-log", action="store_true", help="self-learning-log.md dosyasına ekleme yapma")
+    p_learn.add_argument("--json", action="store_true", help="JSON çıktısı")
+    p_learn.set_defaults(func=cmd_learn)
+
+    # 8. lint (guardrails preflight linter)
+    p_lint = subparsers.add_parser("lint", help="Proje prompts.json, tekil Flow promptu veya diyaloğu guardrails.json'a göre denetle")
+    p_lint.add_argument("--dir", default=None, help="prompts.json içeren proje klasörü")
+    p_lint.add_argument("--prompt", default=None, help="Tekil Flow prompt metni veya dosya yolu")
+    p_lint.add_argument("--script", default=None, help="Konuşma diyaloğu metni veya dosya yolu")
+    p_lint.add_argument("--has-scene-ref", action="store_true", help="--prompt için @scene_ref çift-koşullandırma kontrolünü aç")
+    p_lint.add_argument("--fix", action="store_true", help="Güvenli otomatik yeniden yazımları uygula")
+    p_lint.add_argument("--json", action="store_true", help="JSON çıktısı")
+    p_lint.set_defaults(func=cmd_lint)
+
+    # 9. repair-prompt (deterministic prompt auto-repair from verify-part / POLICY_REJECTED)
+    p_repair = subparsers.add_parser("repair-prompt", help="Başarısız bir partN promptunu hata kodlarına göre deterministik onar")
+    p_repair.add_argument("--dir", required=True, help="prompts.json içeren proje klasörü")
+    p_repair.add_argument("--part", type=_parse_parts_arg, required=True, help="Onarılacak parça numarası (1-12)")
+    p_repair.add_argument("--reason", action="append", default=[], help="Hata kodu (POLICY_REJECTED, ROOM_DETAILS_OR_ITEMS_DRIFT, CHARACTER_IDENTITY_DRIFT_OR_VISION_FAIL, LAYOUT_MIRRORED, EXCESSIVE_SPEECH_ONSET_LAG). Boşsa verify_partN.json okunur.")
+    p_repair.add_argument("--dry-run", action="store_true", help="prompts.json dosyasını değiştirmeden önizle")
+    p_repair.add_argument("--json", action="store_true", help="JSON çıktısı")
+    p_repair.set_defaults(func=cmd_repair_prompt)
+
+    # 10. log-metrics (post-publish real-world analytics logger)
+    p_metrics = subparsers.add_parser("log-metrics", help="Yayın sonrası gerçek sosyal medya metriklerini performance.json'a kaydet veya CSV'den aktar")
+    p_metrics.add_argument("--dir", default=None, help="Proje klasörü")
+    p_metrics.add_argument("--import-csv", default=None, help="Toplu metrik aktarılacak CSV dosya yolu")
+    p_metrics.add_argument("--platform", default="instagram_reels", help="Platform (instagram_reels, tiktok, youtube_shorts)")
+    p_metrics.add_argument("--views", type=int, default=0, help="Toplam izlenme")
+    p_metrics.add_argument("--likes", type=int, default=0, help="Beğeni sayısı")
+    p_metrics.add_argument("--comments", type=int, default=0, help="Yorum sayısı")
+    p_metrics.add_argument("--shares", type=int, default=0, help="Paylaşım/DM sayısı")
+    p_metrics.add_argument("--saves", type=int, default=0, help="Kaydetme sayısı")
+    p_metrics.add_argument("--dm-keywords", type=int, default=0, help="DM anahtar kelime tetikleme sayısı")
+    p_metrics.add_argument("--avg-watch-s", type=float, default=None, help="Ortalama izlenme süresi (sn)")
+    p_metrics.add_argument("--duration-s", type=float, default=None, help="Video süresi (sn; boşsa virality_report.json'dan alınır)")
+    p_metrics.add_argument("--retention-3s", type=float, default=None, help="İlk 3 saniye tutunma oranı (%%)")
+    p_metrics.add_argument("--completion-pct", type=float, default=None, help="Tamamlanma oranı (%%)")
+    p_metrics.add_argument("--edit-style", default=None, help="Opsiyonel format override")
+    p_metrics.add_argument("--hook-type", default=None, help="Opsiyonel kanca arketipi override")
+    p_metrics.add_argument("--posted-at", default=None, help="Yayın tarihi (YYYY-MM-DD)")
+    p_metrics.add_argument("--notes", default="", help="Kısa not")
+    p_metrics.add_argument("--json", action="store_true", help="JSON çıktısı")
+    p_metrics.set_defaults(func=cmd_log_metrics)
+
+    # 11. calibrate (Bayesian calibration + channel winners memory)
+    p_cal = subparsers.add_parser("calibrate", help="Gerçek yayın verileriyle tahmin ağırlıklarını kalibre et ve kanal kazananlarını çıkar")
+    p_cal.add_argument("--projects-dir", default=None, help="performance.json taranacak kök proje klasörü (varsayılan: projects/)")
+    p_cal.add_argument("--min-samples", type=int, default=3, help="Kalibrasyonu aktifleştirmek için minimum video sayısı (varsayılan: 3)")
+    p_cal.add_argument("--apply", action="store_true", help="Kalibre ağırlıkları calibrated_weights.json'a kaydet ve aktifleştir")
+    p_cal.add_argument("--force", action="store_true", help="Örnek sayısı min-samples altında olsa da kaydet")
+    p_cal.add_argument("--json", action="store_true", help="JSON çıktısı")
+    p_cal.set_defaults(func=cmd_calibrate)
+
+    # 12. telemetry (self-learning run telemetry summary)
+    p_tel = subparsers.add_parser("telemetry", help="runs.jsonl üretim telemetrisi özetini ve tekrarlayan hata kalkan adaylarını raporla")
+    p_tel.add_argument("--last", type=int, default=None, help="Yalnızca son N olayı özetle")
+    p_tel.add_argument("--json", action="store_true", help="JSON çıktısı")
+    p_tel.set_defaults(func=cmd_telemetry)
 
     args = parser.parse_args()
     if not args.subcommand:

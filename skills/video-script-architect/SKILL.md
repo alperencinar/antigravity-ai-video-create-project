@@ -1,11 +1,11 @@
 ---
 name: video-script-architect
-version: 1.2.0
+version: 1.3.0
 description: |
   Architect and write high-converting, viral short-form video scripts (TikTok, Instagram Reels, YouTube Shorts) for creators, SaaS, marketing education, and hook breakdowns.
-  Specializes in the 8-Step Cascading Value-Loop Architecture, The 10 Attention Psychology Principles (@thebranding.ai), the 7 Battle-Tested Hook & Copy Quality Laws (Zero-Jargon First-2s, Preemptive Truth, Natural Speech, Desire-Anchored CTA, 18-20w Word/Syllable Parity, Audio-Visual HUD Mirroring, Semantic Loop-Bridge Grammar), 38 Hook Archetypes, 150 WPM pacing calibration, edit-ready visual cues, on-screen card overlays, and studio audio SFX directions.
+  Specializes in the 8-Step Cascading Value-Loop Architecture, The 10 Attention Psychology Principles (@thebranding.ai), the 12 Battle-Tested Hook, Skip-Rate & Copy Quality Laws (Zero-Jargon First-2s, Preemptive Truth, Natural Speech, Desire-Anchored CTA, 18-20w Word/Syllable Parity, Audio-Visual HUD Mirroring, Semantic Loop-Bridge Grammar, 4-Channel Simultaneous Hook, 10 Proven 280M+ Hook Templates, 20 Sawtooth Re-Hooks, Payoff-at-End & Silence Drop), 150 WPM pacing calibration, single-focal-zone visual cues, and studio audio SFX/riser/music directions.
   Use when: "write video script", "create viral script", "senaryo yaz", "kısa video senaryosu", "reels senaryosu", "tiktok senaryosu", "teleprompter metni", "video metni hazırla", "cascading loop script", "hook breakdown script", "senaryo hazırla", "attention psychology script", "hook kalite denetimi".
-argument-hint: "[--topic <topic>] [--niche <niche>] [--hook-type <type>] [--duration 30|45] [--identity-target <persona>] [--proof-anchor <proof>] [--loop-mode dm|profile_binge|series_chain] [--series-episode <ep>] [--audit-script <path_or_text>] [--output <path>]"
+argument-hint: "[--topic <topic>] [--niche <niche>] [--edit-style auto|talking_head_hud|talking_head_pip|faceless_motion|hybrid_talking_head_motion] [--hook-type <type>] [--duration 30|45] [--identity-target <persona>] [--proof-anchor <proof>] [--loop-mode dm|profile_binge|series_chain] [--series-episode <ep>] [--audit-script <path_or_text>] [--output <path>]"
 allowed-tools: Bash, view_file, write_to_file
 ---
 
@@ -26,6 +26,7 @@ Yapay zeka video prompt karmaşasından (kamera rigleri, lens filtreleri vb.) ta
 python3 skills/video-script-architect/scripts/generate_script.py \
   --topic "Viral video kurgusu ve dikkat psikolojisi" \
   --niche creator_marketing \
+  --edit-style hybrid_talking_head_motion \
   --hook-type time_compression \
   --identity-target "tek başına çalışan SaaS kurucusu" \
   --proof-anchor "325K Takipçi Analitiği" \
@@ -64,6 +65,12 @@ Her senaryo, seslendirme veya AI klip kredisi harcanmadan önce şu 7 kapıdan g
 5. **Kelime & Hece Takas Denkliği:** 8.04s AI klipleri için parça başı **18–20 kelime** (sert üst sınır: `21`) korunur; geç revizyonlarda hece farkı da kontrol edilir.
 6. **Ses-Görsel HUD Aynalaması:** Konuşma kancasından çıkarılan jargon, ekrandaki metrik/rozet metninden de anında çıkarılır (`$0 API` → `$0 Ekstra`).
 7. **Semantik Sonsuz Döngü Dilbilgisi:** Fayda açılışına **`"Böylece--"`**, iddia/uyarı açılışına **`"Çünkü--"`** bağlanır ve `Son Cümle + Part 1 Başlangıcı` tek cümle gibi yüksek sesle test edilir.
+8. **Hook Sonrası Merak Tırmandırması & Re-Watch Yoğunluğu (2–5s):** İlk 2s kanca sonrası izleyici 3. saniyede ayrılmasın diye 2–5s bandında açık uçlu büyük ödül merakı atılır (*"Üstelik asıl sürpriz..."*), video ortasında mikro beğeni kancası (*"buraya kadar geldiysen..."*) yerleştirilir ve interaktif katman/animasyon yoğunluğuyla 2. izletme (re-watch) tetiklenir.
+9. **Sıfır Belirsizlikli Konu Çapası:** İlk 5 kelimede videonun konusu netleşir; sesi kapalı izleyici `0.2s` içinde ne izlediğini görür.
+10. **4 Kanallı Eşzamanlı Hook (`0.00–1.8s` — Skip Rate <%35):** İlk 1.8 saniyede `Üst-Orta Görsel Kanıt + 3–6 Kelimelik Merak Başlığı + <=8 Kelimelik Sözel Kanca + hook_sub_hit / Build-Up Müzik` aynı dikey eksende patlar; tam genişlik kurumsal üst bar ilk 2s gizlenir.
+11. **10 Kanıtlı 280M+ Hook Şablonu & 20 Testere Dişi Re-Hook:** Her 4–7 saniyede yeni bir soru/beklenti kırılımı/kanıt ile merak eğrisi yukarı vurulur (`stop_do_instead`, `doing_it_wrong`, `illegal_to_know`, `industry_secret`, `negative_hook` dahil — bkz. [hook-and-copy-lessons-learned.md](references/hook-and-copy-lessons-learned.md)).
+12. **Payoff Sonda, Son %20 CTA & Sinematik Müzik Sessizlik Düşüşü:** İlk %65–75 saf değer/kanıt taşır (erken satış yok), büyük kırılma öncesi müzik `0.6–1.0s` kesilir (`silence_drop`) + `tonal_riser` → `cinema_boom_impact` patlar, liste videolarında finale `Ekran görüntüsü al` kartı eklenebilir.
+13. **Tüm Konuşmada Yüz Yüze Prosodi, Es & Duygu Vurgusu (`#55` — Interactive Delivery Cues):** Yalnızca ara geçişte değil **Part 1–4'ün tamamında** izleyiciyle birebir göz teması ve canlı ton değişimi tetikleyen diyalog ritmi kurulur: kısa direkt hitap duraklamaları (`:` / `—` örn. `"Şimdi bak:"`, `"Asıl fark ne mi?"`), sorgulayıcı ikili kıyas (`"Sence A mı, yoksa B mi?"`), 2–3 nefeslik vurgulu kısa cümleler ve `--` askıda döngü sonu `delivery_cue` etiketiyle (`ai-video-prompt-generator` tarafından 2-vuruşlu jestlere eşlenmek üzere) senaryoya işlenir.
 
 ### 3. Çıkış Döngü Modları (`--loop-mode`):
 * `dm`: *ManyChat anahtar kelime tetikleyicisi ("Yorumlara FORMÜL yaz")*
@@ -97,7 +104,7 @@ flowchart TD
 Konuşmacının veya seslendirme sanatçısının takılmadan, doğal Türkçe akışında ve tam 150 WPM hızında okuyacağı saf metin.
 
 ### Katman 2: Kurgu & Prodüksiyon Zaman Çizelgesi (Edit-Ready Blueprint)
-Videonun montajını yapacak ajana (`video-edit` veya `talking-head-recut`) tam emir veren cerrahi zaman çizelgesi:
+Videonun montajını yapacak ajana (`video-edit`, `hyperframes` veya `hybrid`) tam emir veren cerrahi zaman çizelgesi. `--edit-style` parametresini [`../video-edit-type-decide/references/edit_styles.json`](../video-edit-type-decide/references/edit_styles.json) sözleşmesinden okur *(hangi formatın seçileceği net değilse [`../video-edit-type-decide/SKILL.md`](../video-edit-type-decide/SKILL.md) skiline danışılır)* ve her bloğa uygun `render_layer` etiketini otomatik işler:
 
 | Zaman Aralığı | Aşama / Nöro-Faz | Konuşma Repliği | Kadraj & Görsel Direktif | Ses (SFX) |
 | :--- | :--- | :--- | :--- | :--- |
@@ -114,4 +121,14 @@ Videonun montajını yapacak ajana (`video-edit` veya `talking-head-recut`) tam 
 
 ## 🔄 Doğrulama Kapısı (`video-virality-predictor` Uyumu)
 
-Bu skill tarafından hazırlanan senaryolar, [`video-virality-predictor`](../video-virality-predictor/SKILL.md) motorunun 37 maddelik kontrolünden otomatik olarak **100/100 Semantik Tutundurma Puanı** ve **`has_cascading_loops: True` (+%10 APV Bonusu)** alacak şekilde kurgulanmıştır.
+Bu skill tarafından hazırlanan senaryolar, [`video-virality-predictor`](../video-virality-predictor/SKILL.md) motorunun 40 maddelik kontrolünden otomatik olarak **100/100 Semantik Tutundurma Puanı** ve **`has_cascading_loops: True` (+%10 APV Bonusu)** alacak şekilde kurgulanmıştır.
+
+
+## 🆕 Modern Story Arc Modu (`--arc-mode modern_story_arc`) & Kapanış / Çekim Bayrakları
+- **`--arc-mode {auto,cascading_8step,modern_story_arc}`:** 45–90s videolarda (veya `auto` + `target_duration >= 50` / `split_graphic_talking_head` blueprint'inde) şu yapıyı üretir:
+  1. **0–4s (70/100 Instant Context):** Sıfırdan yavaş başlangıç yerine ilk 12 kelimede hızlı bağlam.
+  2. **4–15s (90/100 First Spike):** Eski yöntemle keskin zıtlık kuran ilk yüksek dopamin sıçraması.
+  3. **Peak -> Release Testere Dişi Döngüleri (N Adet):** Peş peşe gerilim dorukları ve kısa nefes blokları (`Law 11` EN/TR re-hook desenleriyle uyumlu).
+  4. **Final ~%20 Payoff + Desire CTA:** Ana içgörü + tek kelimelik yorum/DM CTA.
+- **`--closing-mode {loop,clean_cta}`:** `loop` varsayılandır; `clean_cta` seçildiğinde Law 7 sentaktik köprü (`Çünkü--`) zorunlu olmadan net CTA kapanışı denetimden geçer.
+- **`--clip-mode {auto,ai_clips,real_camera,voiceover_tts}`:** `real_camera` tek çekim uzun metin denetimlerinde AI klip 21-kelime tavanını (`Law 5`) zorlamaz.

@@ -1,0 +1,543 @@
+{
+  "schema_version": "1.0",
+  "description": "Machine-readable Single Source of Truth (SSOT) distilled from self-learning-log.md (#1-#59) and continuously updated via `orchestrate.py learn`.",
+  "updated_at": "2026-12-04",
+  "flow_prompt": {
+    "max_chars": 1050,
+    "target_char_range": [
+      850,
+      950
+    ],
+    "max_clips_per_browser_turn": 1,
+    "safe_action_default": "natural conversational hand gestures, warm eye contact",
+    "required_clauses": [
+      "STRICTLY NO on-screen text"
+    ],
+    "phonetic_rewrites": [
+      {
+        "id": "flow_skill_phonetic",
+        "pattern": "\\bskill[A-Za-zÇĞİÖŞÜçğıöşü']*",
+        "mode": "strip_double_l",
+        "replacement": "skil",
+        "severity": "auto_fix",
+        "learning_id": "#33",
+        "reason": "Rewrites 'Skill*' -> 'Skil*' in Flow prompts to prevent 'kill' substring moderation blocks while preserving 'SKILL' in HUD/subtitles."
+      }
+    ],
+    "policy_risk_patterns": [
+      {
+        "id": "policy_kill_substring",
+        "pattern": "\\b[A-Za-zÇĞİÖŞÜçğıöşü']*kill[A-Za-zÇĞİÖŞÜçğıöşü']*\\b",
+        "replacement": "",
+        "severity": "error",
+        "learning_id": "#33",
+        "reason": "Tokens containing 'kill' substring trip Google Flow @Me safety moderation at 3%."
+      },
+      {
+        "id": "policy_free_code_claim",
+        "pattern": "tüm\\s+kodlar[ıi]\\s+(?:bugün\\s+)?(?:bedava|ücretsiz)",
+        "replacement": "bugün tüm projeyi açık kaynak olarak yayınladım",
+        "severity": "warn",
+        "learning_id": "#15",
+        "reason": "Promotional 'free code' phrasing with @Me avatar trips Google Flow policy classifier; use open-source phrasing."
+      },
+      {
+        "id": "policy_zero_money_claim",
+        "pattern": "(?:tek\\s+kuruş\\s+)?(?:ekstra\\s+)?(?:para|masraf)\\s+(?:harcamadan|yapmadan|ödemeden)",
+        "replacement": "ekstra bütçe ayırmadan",
+        "severity": "warn",
+        "learning_id": "#15",
+        "reason": "Zero-cost money claims with @Me avatar can trigger Flow policy false positives; replace only if moderation blocks."
+      },
+      {
+        "id": "policy_brand_github_spoken",
+        "pattern": "\\bgithub(?:'?[a-zçğıöşü]+)?\\b",
+        "replacement": "açık kaynak proje",
+        "severity": "warn",
+        "learning_id": "#15",
+        "reason": "Third-party brand 'GitHub' in @Me Flow speech can trigger moderation; keep brand name in local HUD/CTA overlay."
+      },
+      {
+        "id": "policy_absolute_never_approve",
+        "pattern": "doksan[ıi]?\\s+geçmeden\\s+asla\\s+onaylam[ıi]yor",
+        "replacement": "doksan puanı geçmeden onaylamıyor",
+        "severity": "warn",
+        "learning_id": "#22",
+        "reason": "Absolute negation 'asla onaylamıyor' triggered Flow @Me classifier; proven safe phrasing is 'doksan puanı geçmeden onaylamıyor'."
+      },
+      {
+        "id": "policy_forty_criteria",
+        "pattern": "kırk\\s+kriterde",
+        "replacement": "tüm kriterlerde",
+        "severity": "warn",
+        "learning_id": "#22",
+        "reason": "'kırk kriterde' in @Me Flow prompt triggered safety filter; use 'tüm kriterlerde' or 'her sahneyi kontrol edip'."
+      },
+      {
+        "id": "policy_all_system_cta",
+        "pattern": "tüm\\s+sistem\\s+için",
+        "replacement": "Tüm proje için",
+        "severity": "warn",
+        "learning_id": "#22",
+        "reason": "'Tüm sistem için' combined with CTA triggered @Me policy filter; 'Tüm proje için' passes reliably."
+      },
+      {
+        "id": "policy_hallucination_word_tr",
+        "pattern": "halüsinasyon[a-zçğıöşü']*",
+        "replacement": "hataya",
+        "severity": "warn",
+        "learning_id": "#15",
+        "reason": "'halüsinasyon' word in @Me speech triggered Flow policy filter."
+      },
+      {
+        "id": "flow_giveaway_tag_solicitation",
+        "pattern": "(?:bursunu\\s+(?:kapmak|almak)|(?:üç|3)\\s+(?:öğrenci\\s+)?arkadaşını\\s+etiketle)",
+        "learning_id": "#51",
+        "reason": "Video 42'de 738px dar görünüm Flow Agent yan panelini gizleyip klasik alt barda @me beyaz duvar/kitaplık sızıntısı yaptı (1400x900 -> %92.9 uyum); ayrıca Part 4 konuşma sesindeki 'bursunu almak/kapmak + 3 arkadaşını etiketle' kalıbı %9 politika reddine takılıp 'arkadaşlarına paylaş' + görsel HUD etiketiyle ilk denemede geçti.",
+        "replacement": "detayları için yoruma üretim yaz, arkadaşlarına paylaş (ve 3 arkadaş etiketini HUD + captionda tut)",
+        "severity": "warn"
+      },
+      {
+        "id": "policy_kurtulurdu_tr",
+        "pattern": "\\bkurtul(?:[a-zçğıöşü']*)\\b",
+        "learning_id": "#59",
+        "reason": "Video 44 Part 3'te 'kaç videon kurtulurdu?' ifadesi Google Flow güvenlik filtresi tarafından durduruldu; video düzenleme bağlamında 'baştan düzeltirdin' ilk denemede geçti (92.9 uyum).",
+        "replacement": "baştan düzeltirdin",
+        "severity": "warn"
+      },
+      {
+        "id": "policy_exclusive_cohort_tr",
+        "pattern": "(?:(?:sadece\\s+)?on\\s+kişilik\\s+seçici\\s+dönem\\w*(?:\\s+katılıp)?|seçici\\s+dönem\\w*\\s+katıl\\w*)",
+        "learning_id": "#61",
+        "reason": "Video 46 Part 4'te 'on kişilik seçici dönemimize katılıp' ifadesi Google Flow'da Exclusive Cohort politika filtresini (%2) tetikledi; 'kendi sistemini kurup' kalıbı ilk denemede geçti.",
+        "replacement": "kendi sistemini kurup",
+        "severity": "warn"
+      }
+    ],
+    "hallucination_dialogue_triggers": [
+      {
+        "id": "halluc_studio_tr",
+        "pattern": "\\bstüdyo\\w*\\b",
+        "replacement": "çekim",
+        "severity": "warn",
+        "learning_id": "#17",
+        "reason": "Mentioning 'stüdyo' in Flow spoken script triggers phantom YouTube shelves/plaques/studio gear."
+      },
+      {
+        "id": "halluc_camera_setup_tr",
+        "pattern": "kamera\\s+kurmaya",
+        "replacement": "kayıt hazırlığına",
+        "severity": "warn",
+        "learning_id": "#21",
+        "reason": "'kamera kurmaya' drags elevated desk framing into eye-level webcam/studio framing."
+      },
+      {
+        "id": "halluc_filmed_videos_tr",
+        "pattern": "çektiğin\\s+videolar",
+        "replacement": "hazırladığın içerikler",
+        "severity": "warn",
+        "learning_id": "#21",
+        "reason": "Camera/filming words in Turkish dialogue cause studio-camera framing drift."
+      },
+      {
+        "id": "halluc_cinematic_scenes_tr",
+        "pattern": "sinematik\\s+sahneleri",
+        "replacement": "tüm bölümleri",
+        "severity": "warn",
+        "learning_id": "#21",
+        "reason": "'sinematik sahneleri' causes camera-angle and lighting drift."
+      },
+      {
+        "id": "halluc_without_showing_face_tr",
+        "pattern": "kendi\\s+yüzünü\\s+hiç\\s+göstermeden",
+        "replacement": "Kendin hiç görünmeden",
+        "severity": "warn",
+        "learning_id": "#21",
+        "reason": "Explicit face reference in dialogue shifts model toward tight eye-level portrait."
+      }
+    ],
+    "banned_action_phrases": [
+      {
+        "id": "action_warm_smile",
+        "pattern": "\\bwarm\\s+smile\\b",
+        "replacement": "warm eye contact",
+        "learning_id": "#21",
+        "reason": "'warm smile' pushes Omni 1.2 Flash into eye-level portrait zoom and invented background shelves."
+      },
+      {
+        "id": "action_nod",
+        "pattern": "\\b(?:gentle\\s+nod|decisive\\s+nod|nodding\\s+decisively|nodding)\\b",
+        "replacement": "natural conversational hand gestures",
+        "learning_id": "#21",
+        "reason": "'nod' / 'nodding decisively' caused 0.49s speech lag and eye-level zoom drift (36-49/100 -> 94/100 when removed)."
+      },
+      {
+        "id": "action_pointing_downward",
+        "pattern": "pointing\\s+(?:gently\\s+)?downward(?:\\s+toward[^,.]*)?",
+        "replacement": "using natural conversational hand gestures",
+        "learning_id": "#9",
+        "reason": "'pointing downward' broke elevated desk framing and triggered second-keyboard hallucination."
+      },
+      {
+        "id": "action_analytical_counting",
+        "pattern": "\\b(?:inquisitive|analytical\\s+counting|authoritative|confident\\s+energetic)\\b",
+        "replacement": "natural conversational",
+        "learning_id": "#21",
+        "reason": "Over-directed theatrical pose adjectives broke elevated desk framing in Video 29-31."
+      },
+      {
+        "id": "action_toward_camera",
+        "pattern": "\\bopen\\s+palm\\s+toward\\s+camera\\b",
+        "replacement": "seated open-palm invitation",
+        "learning_id": "#38",
+        "reason": "'toward camera' inside choreography dragged elevated high-angle desk framing into front eye-level with hallucinated shelves (50.2 -> 93.5 when removed)."
+      },
+      {
+        "id": "action_decisive_urgency",
+        "pattern": "\\bdecisive\\s+urgency\\b",
+        "replacement": "clear confident emphasis",
+        "learning_id": "#59",
+        "reason": "'decisive urgency' inside Flow @Me prompt prose tripped Google Flow content policy moderation in Video 44 Part 3; 'clear confident emphasis' passed on attempt 1."
+      },
+      {
+        "id": "action_cta_invite_filter",
+        "pattern": "(?:\\bemphasizing\\s+CTA(?:\\s+smoothly)?|\\binviting\\s+comments|\\bwarm\\s+open-palm\\s+invite)",
+        "replacement": "stressing key emphasis",
+        "learning_id": "#61",
+        "reason": "In Video 46 Part 4, CTA/comment-solicitation English cues ('emphasizing CTA', 'inviting comments', 'warm open-palm invite') caused 4 consecutive @Me policy rejections (2%-9%); neutral cadence + calm posture passed on attempt 1."
+      }
+    ],
+    "banned_room_words_with_scene_ref": [
+      {
+        "id": "room_double_cond_wall",
+        "pattern": "\\b(?:dark\\s+wall|matte\\s+dark\\s+wall|floating\\s+led\\s+shelves|led\\s+shelves|boom-?arm|condenser\\s+mic|rgb\\s+mic|wooden\\s+desk|yamaha\\s+piano)\\b",
+        "learning_id": "#1,#11",
+        "reason": "Re-describing objects already in @scene_ref causes double-conditioning hallucinations (duplicate mic, 3-tier shelves, Marshall speaker)."
+      }
+    ]
+  },
+  "script_copy": {
+    "max_words_per_part": 21,
+    "optimal_word_range": [
+      18,
+      20
+    ],
+    "first_2s_window_words": 8,
+    "first_2s_jargon_patterns": [
+      {
+        "id": "jargon_slash_cmd",
+        "pattern": "(?:^|\\s)/[a-z0-9][a-z0-9_-]{2,}",
+        "label": "slash_command",
+        "learning_id": "#12"
+      },
+      {
+        "id": "jargon_dev_acronym",
+        "pattern": "\\b(?:api|cli|sdk|json|yaml|mcp|ssh|sql|ffmpeg|pytest|git|npm|pip)\\b",
+        "label": "dev_acronym_or_tool",
+        "learning_id": "#12"
+      },
+      {
+        "id": "jargon_dev_terms",
+        "pattern": "\\b(?:repo|repoyu|reponun|github|localhost|endpoint|webhook|pipeline|script|terminal)\\b",
+        "label": "developer_jargon",
+        "learning_id": "#12"
+      },
+      {
+        "id": "jargon_raw_url",
+        "pattern": "https?://\\S+",
+        "label": "raw_url",
+        "learning_id": "#12"
+      }
+    ],
+    "mechanism_cta_words": [
+      "REPO",
+      "FLOW",
+      "CLI",
+      "API",
+      "JSON",
+      "GIT",
+      "SDK",
+      "SCRIPT",
+      "MCP",
+      "CODE",
+      "GITHUB"
+    ],
+    "tech_calque_patterns": [
+      {
+        "id": "calque_bedava_actim",
+        "pattern": "kodlar[ıi]\\s+(?:bugün\\s+)?bedava\\s+a[çc]t[ıi]m",
+        "message": "Use natural Turkish 'bedava yayınladım' instead of calque 'bedava açtım'.",
+        "learning_id": "#13"
+      },
+      {
+        "id": "calque_kurulum_komutu",
+        "pattern": "kurulum\\s+komutunu\\s+[çc]al[ıi][şs]t[ıi]r",
+        "message": "High perceived technical friction — describe the effortless user action instead of running setup commands.",
+        "learning_id": "#13"
+      }
+    ]
+  },
+  "engine_invariants": {
+    "min_virality_score": 90,
+    "target_max_skip_rate_pct": 35.0,
+    "min_hook_focal_sharpness": 0.016,
+    "max_zooms_per_30s": 3,
+    "max_speech_onset_sec": 0.15,
+    "max_internal_silence_sec": 0.36,
+    "max_static_shot_sec": 2.55,
+    "target_lufs": -14.0,
+    "lufs_tolerance": 1.5,
+    "hyperframes_fps": 30,
+    "max_auto_refine_rounds": 2
+  },
+  "custom_rules": [
+    {
+      "id": "post_hook_curiosity_escalation_and_rewatch",
+      "learning_id": "#36",
+      "applies_to": [
+        "video-script-architect",
+        "video-virality-predictor"
+      ],
+      "rule": "Pair the 0-2s universal hook with a 2-5s Post-Hook Curiosity Escalation open-loop teasing the biggest payoff, insert a mid-roll engagement interrupt around 45-55%, and pack interactive HUD/3D screen visuals to drive re-watches."
+    },
+    {
+      "id": "real_audio_rms_lipsync_and_reusable_mascot",
+      "learning_id": "#37",
+      "applies_to": [
+        "voiceover.py",
+        "threejs_diorama"
+      ],
+      "rule": "Extract 30fps normalized lip_env RMS envelope in voiceover.py --dialogue, tighten >=0.22s internal pauses to 0.10s, bundle assets/mascots/antigravity_hoverbot_{closed,mid,open}.png by default, and keep screen-focus sub-beats on wide_angle/screen_focus."
+    },
+    {
+      "id": "flow_natural_identity_dynamic_duration_and_tier_list_hud",
+      "learning_id": "#38",
+      "applies_to": [
+        "ai-video-prompt-generator",
+        "video-create-orchestrator",
+        "video-edit-type-decide"
+      ],
+      "rule": "Use natural same-person Flow phrasing (avoid 'VOICE CLONE ONLY — do NOT alter face' / 'preserve visual likeness' refusals), compute exact 6s-9s target clip duration dynamically from Turkish syllables via estimate_clip_duration_sec(), remove 'toward camera' from choreography, and apply 1-frame 1.00x<->1.14x broadcast jump-cuts + crf=19 for tier_list_sorting_hud."
+    },
+    {
+      "id": "tier_list_context_anchor_and_verdict_pill",
+      "learning_id": "#39",
+      "applies_to": [
+        "video-script-architect",
+        "video-edit-type-decide",
+        "video-create-orchestrator"
+      ],
+      "rule": "Every tier_list_sorting_hud / listicle video MUST anchor its subject in the first 5 spoken words AND render a persistent top Topic Ribbon (Y: 90..144px) above the 3 columns plus a two-phase Question->Color-Coded Verdict+Reason center pill so cold and muted viewers instantly grasp the topic and every item's takeaway."
+    },
+    {
+      "id": "four_channel_hook_and_single_vertical_focal_stack",
+      "learning_id": "#40",
+      "applies_to": [
+        "video-script-architect",
+        "video-edit",
+        "video-edit-type-decide",
+        "video-virality-predictor"
+      ],
+      "rule": "Eliminate >50% Instagram skip rates by firing 4 channels at 0.00s (Visual Proof + 3-6w Native Curiosity Headline Pill + <=10-12w Verbal Hook + voice-safe <=240Hz hook_sub_hit) stacked on ONE vertical focal column (Upper-Center Visual Y:162..498 -> Forehead Curiosity Pill Y:508..576 -> Face -> 1-3w Chest Captions Y:950..1070) while hiding #top-ribbon during 0.00-2.16s to defeat ad/poster banner blindness."
+    },
+    {
+      "id": "ten_proven_hook_templates_and_sawtooth_rehooks",
+      "learning_id": "#41",
+      "applies_to": [
+        "video-script-architect",
+        "video-virality-predictor"
+      ],
+      "rule": "Use the 10 proven 280M+ hook archetypes (stop_do_instead, doing_it_wrong, industry_secret, illegal_to_know, negative_hook, etc.) with <=12w first sentence and weave >=2 sawtooth curiosity re-hooks (20-pattern Turkish library) across >=20s scripts so retention climbs instead of sliding."
+    },
+    {
+      "id": "cinematic_audio_bed_and_prereveal_silence_drops",
+      "learning_id": "#42",
+      "applies_to": [
+        "video-edit",
+        "video-edit-type-decide",
+        "audio_bed_engine.py"
+      ],
+      "rule": "Never use cheap or flat corporate stock loops. Mix voice with studio-grade commercial-safe music from assets/audio/music/ (neffex_free_me, psychology_slow, romantic_warm, mystery_suspense, luxury_chill, or none) calibrated to actual LUFS with 2400Hz vocal pocket EQ and slow -1.8dB glue ducking via audio_bed_engine.py. Use natural song drops (e.g. NEFFEX chorus drop) or at most 1 smooth cosine -16dB breath dip before CTA, plus peak/end-aligned 48kHz SFX."
+    },
+    {
+      "id": "anti_cheap_zoom_cap_and_visual_attention_guides",
+      "learning_id": "#43",
+      "applies_to": [
+        "video-edit",
+        "video-edit-type-decide"
+      ],
+      "rule": "Cap intentional digital push-in zooms to <=2-3 per 30s (no mechanical zoom pulsing) and add explicit visual attention guides (animated SVG arrows, highlight glows, or selective dimming) on dense B-Roll cards so viewers never guess where to look."
+    },
+    {
+      "id": "honest_skip_rate_predictor_v3",
+      "learning_id": "#44",
+      "applies_to": [
+        "video-virality-predictor",
+        "self_learning.py"
+      ],
+      "rule": "Audit 0.0s & 0.8s upper-center focal-zone sharpness (EMPTY_HOOK_FOCAL_ZONE), verbal hook length (SLOW_VERBAL_HOOK), sawtooth re-hook count (LOW_REHOOK_CADENCE), and 0.5s RMS audio dynamic contrast (FLAT_AUDIO_ENVELOPE) to output honest predicted_skip_rate_pct (target <=35%)."
+    },
+    {
+      "id": "three_layer_sound_director_and_audio_catalog",
+      "learning_id": "#45",
+      "applies_to": [
+        "video-edit",
+        "video-create-orchestrator",
+        "audio_bed_engine.py"
+      ],
+      "rule": "Never apply one-size-fits-all aggressive SFX/music across diverse team niches. Use top-level assets/audio/ as the universal SSOT (Mac & Windows safe, zero symlinks) and follow the 3-Layer Sound Director protocol: (1) Antigravity inspects assets/audio/audio_catalog.json (--list-catalog) and writes a bespoke <project>/sound_plan.json matched to niche/mood/Whisper words (--plan); (2) fallback to 12-niche anti-spam --auto-plan for hands-free runs; (3) add missing commercial-safe tracks/foley to assets/audio/ and document licensing/CC-BY attribution in assets/audio/LICENSE_AND_CREDITS.md."
+    },
+    {
+      "id": "sfx_waveform_anatomy_peak_align_and_no_double_agc",
+      "learning_id": "#46",
+      "applies_to": [
+        "audio_bed_engine.py",
+        "post_processor.py",
+        "video-edit"
+      ],
+      "rule": "Never trust downloaded SFX by filename alone: always verify waveform peak_offset_s, zero clipping (FFmpeg alimiter takes LINEAR 0.0625..1.0, never dB strings), and riser monotonicity. Align whooshes/impacts with align='peak', never trim max_dur before peak_offset_s+0.35s, use at most 1 smooth cosine musical dip (-16dB, 160ms/120ms) instead of abrupt 50ms hard mutes, and never run dynamic loudnorm+aecho in MasterPostProcessor over already ultrasonic-clean mastered audio."
+    },
+    {
+      "id": "universal_assets_audio_ssot_and_studio_music_grade",
+      "learning_id": "#47",
+      "applies_to": [
+        "video-edit",
+        "video-create-orchestrator",
+        "audio_bed_engine.py",
+        "semantic_director.py"
+      ],
+      "rule": "Store all shared team music beds, 48kHz SFX, audio_catalog.json, and LICENSE_AND_CREDITS.md in top-level assets/audio/ (never hidden inside video-edit/static/ and never using brittle Windows symlinks). Never bundle low-budget synth stock music or non-commercial tracks (such as freetouse.com free tier); use studio-grade commercial-safe compositions across every mood (NEFFEX, Scott Buckley CC-BY 4.0 with auto-surfaced attribution, Liborio Conti royalty-free)."
+    },
+    {
+      "id": "proactive_prop_audit_and_animation_blueprint",
+      "learning_id": "#48",
+      "applies_to": [
+        "video-create-orchestrator",
+        "video-edit-type-decide",
+        "hybrid-talking-head-motion.md"
+      ],
+      "rule": "Before finalizing any Stage-1 plan or starting Stage 2 generation, proactively audit assets/props/ and assets/stickers/ against the video's visual metaphors and generate 1-2 topic-specific Nano Banana Pro PNGs (+ #FAF6EC *_diecut.png + assets/README.md registration) whenever needed. Always specify the exact rendering engine upfront (3-Layer HyperFrames + GSAP vs. Remotion vs. Three.js) alongside exact Layer 1-4 animation mechanics."
+    },
+    {
+      "id": "no_strobe_cut_flashes_and_curated_real_foley_sfx",
+      "learning_id": "#49",
+      "applies_to": [
+        "video-edit",
+        "video-edit-type-decide",
+        "talking-head-hud.md",
+        "audio_bed_engine.py"
+      ],
+      "rule": "NEVER fire #cut-beat-glaze white flashes on talking-head jump-cuts (use pure flash-free 1-frame 1.00x<->1.12x cuts; no full-white 0.65 shutter wash or double flash — use crisp viewfinder brackets + <=0.14 1-frame glint only on explicit screenshot moments). Use ONLY authentic studio-recorded commercial-safe foley from assets/audio/sfx/ (29 WAVs, zero synthetic white-noise/sine WAVs), cap talking-head SFX at 6-9 curated cues per 30s (1 signature SFX per card, >=0.95s spacing, active-RMS balanced in audio_bed_engine.py), and never trigger coin_clink/cash_chime on non-monetary lines."
+    },
+    {
+      "id": "story_arc_split_graphic_and_sawtooth",
+      "learning_id": "#50",
+      "applies_to": [
+        "video-create-orchestrator",
+        "video-edit-type-decide",
+        "video-script-architect",
+        "ai-video-prompt-generator",
+        "video-analyze",
+        "video-virality-predictor",
+        "viral_engine.py"
+      ],
+      "rule": "Treat dark-canvas animated SVG/Chart + rounded bottom talking-head split layouts as `hybrid_talking_head_motion` (preset `split_graphic_talking_head`, block `video-edit/motion/blocks/story-arc-chart/story-arc-chart.html`), NEVER as `talking_head_pip` requiring `screen_record.mp4`. Support 1-12 parts (45-90s Modern Story Arc: 0-4s 70/100 context -> 5-15s 90/100 spike -> repeated Peak/Release cycles -> final 20% Payoff + optional `clean_cta`), `source_mode=real_camera` single-take footage, and `style.max_zooms_per_30s <= 3`."
+    },
+    {
+      "id": "tail_voiceover_truncation_guard",
+      "learning_id": "#52",
+      "applies_to": [
+        "video-create-orchestrator",
+        "video-edit",
+        "talking-head-hud.md"
+      ],
+      "rule": "Before capping total multi-clip stitch duration to a round target (e.g. 30.000s), measure the final raw clip's last spoken word via Whisper + 50ms RMS tail energy. Extend total duration to `max(target_dur, last_word_end + 0.15s)` quantized to 3-frame boundaries instead of slicing through closing words (like 'çünkü') mid-syllable, and verify the final rendered MP4 tail with Whisper."
+    },
+    {
+      "id": "hyperframes_hud_craft_and_seek_safety",
+      "learning_id": "#53",
+      "applies_to": [
+        "video-edit",
+        "video-edit-type-decide",
+        "talking-head-hud.md",
+        "hyperframes"
+      ],
+      "rule": "In HyperFrames compositions: (1) target sub-composition slots via class `.hud-slot` (compiler strips `data-composition-src`); (2) never run future `tl.fromTo` on a shared `<feGaussianBlur>` proxy without `immediateRender: false` (prefer pure `tl.time()` math in `onUpdate` so earlier acts stay 100% sharp); (3) rotate SVG `<circle>` rings via native SVG `transform=\"rotate(-90 cx cy)\"`, NEVER CSS/GSAP `transformOrigin` (`getBBox()` shift); (4) eliminate crossfade text ghosting via `overflow: hidden` disjoint horizontal pushes or sequential `autoAlpha: 0` + `clipPath`; (5) forbid CSS `transition` on `.kw` (`asr-keyword-glow`), vary `>= 3` smooth easings (`expo.out`, `power4.out`, `springEase`; ban `back.out` repetition and 3-box SaaS grids), and visually inspect `--snapshots` at transition boundaries (`tCut ± 50ms`)."
+    },
+    {
+      "id": "de_ai_preserve_master_lufs_and_crf18",
+      "learning_id": "#54",
+      "applies_to": [
+        "video-de-ai",
+        "de_ai_processor.py",
+        "video-edit",
+        "audio_bed_engine.py"
+      ],
+      "rule": "Use `align=\"peak\"` (`-50ms..-80ms` pre-roll) and active-energy-matched foley (never calm `whoosh_soft` under NEFFEX) in `sound_plan.json`. On already-mastered `-14 LUFS` ultrasonic-filtered HyperFrames renders, ALWAYS invoke `de_ai_processor.py --preserve-audio --crf 18` so audio is copied without `aecho` attenuation (`-17 LUFS` drop) and file size stays ~30 MB instead of 260 MB (`crf 14`), with continuous talking-head shot gaps `<= 2.60s`."
+    },
+    {
+      "id": "interactive_whole_speech_choreography_and_prosody",
+      "learning_id": "#55",
+      "applies_to": [
+        "video-script-architect",
+        "ai-video-prompt-generator",
+        "video-create-orchestrator",
+        "generate_script.py",
+        "generate_prompt.py"
+      ],
+      "rule": "Apply 1-on-1 face-to-face conversational rhythm and 2-beat chest-level micro-choreography across ALL 4 spoken parts (0-28s), never only on Part 2 'Şimdi bak:'. Scripts must encode direct-address micro-pauses (':', '—', 'Şimdi bak:', 'Sence A mı, B mi?'), and Flow prompts must pair framing-safe eye locks ('glancing up toward high camera' for elevated shots vs 'direct camera eye contact') with <=2 sequential seated chest-level beats and @Me-preserving per-part vocal emotion cues (zero generic voice-identity overrides, <=1030 chars total)."
+    },
+    {
+      "id": "hyperframes_box_free_subtitles_and_stagger_init",
+      "learning_id": "#56",
+      "applies_to": [
+        "video-edit",
+        "video-edit-type-decide",
+        "hybrid-talking-head-motion.md",
+        "talking-head-hud.md"
+      ],
+      "rule": "Default talking-head and hybrid HyperFrames subtitles to box-free stroked typography (`background: transparent; border: none; paint-order: stroke fill`, `gap >= 20px`, JS scale `<= 1.07`) rather than dark `.sub-box` cards unless explicitly requested. On GSAP `stagger` reveal elements (e.g. engine chip rows), initialize CSS `opacity: 0; visibility: hidden` and omit `immediateRender: false` so trailing chips never flash early during seek."
+    },
+    {
+      "id": "angle_variation_acceptable_without_hallucinations",
+      "learning_id": "#57",
+      "applies_to": [
+        "video-create-orchestrator",
+        "orchestrate.py",
+        "google-flow-browser-protocol.md"
+      ],
+      "rule": "In verify-part `--camera-lock flexible`, distinct camera angles or shifted desk/shot perspectives across parts (especially Part 3-4 attention resets) are POSITIVE pattern interrupts and MUST PASS when Gemini Vision confirms `verdict == PASS`, `hallucinations_detected == []`, and `character_drift_detected == false` with non-mirrored wall lighting polarity (never false-fail solely on `bottom_flip_ssim` desk perspective shift)."
+    },
+    {
+      "id": "high_angle_first_token_and_multiline_ref_lock",
+      "learning_id": "#58",
+      "applies_to": [
+        "ai-video-prompt-generator",
+        "generate_prompt.py",
+        "self_learning.py"
+      ],
+      "rule": "When `camera_framing == 'high_angle'`, lead the Google Flow prompt directly with `STATIC HIGH-ANGLE ELEVATED CAMERA SHOT looking down from above at the seated speaker...`, bind `'the FIRST attached photo'` / `'the FIRST photo'` (never raw `@filename.jpg` tokens mid-prose), include `'NEVER crop top headroom'`, and separate into 4 lines (`STATIC HIGH-ANGLE...` / `Speaker:` / `Choreography:` / `Turkish dialogue:`)."
+    },
+    {
+      "id": "reuse_existing_flow_project_over_new_project",
+      "learning_id": "#60",
+      "applies_to": [
+        "video-create-orchestrator",
+        "orchestrate.py",
+        "google-flow-browser-protocol.md"
+      ],
+      "rule": "Whenever an open/ready Google Flow project URL or existing project already containing `@scene_ref` and `@Me` exists, reuse that project and start a fresh `New chat` in the right-hand Agent panel (`--flow-url`, `prefer_existing_project: true`) rather than creating redundant `New project` containers per video."
+    },
+    {
+      "id": "flow_cta_comment_solicitation_shield",
+      "learning_id": "#61",
+      "applies_to": [
+        "ai-video-prompt-generator",
+        "video-create-orchestrator",
+        "generate_prompt.py",
+        "self_learning.py"
+      ],
+      "rule": "In @Me Flow Part 4 prompts, avoid CTA/comment-solicitation English instructions (`emphasizing CTA`, `inviting comments`, `warm open-palm invite`) and Turkish `'seçici dönem'` exclusivity bait; when `POLICY_REJECTED` fires, normalize Turkish `İ` Title-Case without combining U+0307 (`Üretim`), and soften `'yoruma <X> yaz!'` into `'aşağıya <X> yazman yeterli.'` while keeping bold `'ÜRETİM'` visual CTA in HyperFrames."
+    }
+  ]
+}

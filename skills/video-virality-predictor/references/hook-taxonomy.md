@@ -1,6 +1,6 @@
-# Short-Form Hook & Retention Taxonomy (30-Point Master Framework v2.6)
+# Short-Form Hook & Retention Taxonomy (40-Point Master Framework v2.8)
 
-Bu referans belgesi, dikey kısa videolarda (TikTok, Instagram Reels, YouTube Shorts) ve video metinlerinde izleyiciyi ilk saniyeden son kareye kadar tutundurmayı sağlayan **30 Evrensel Kanca, Bilişsel Döngü ve Sinematografik Desen Kesintisi (Pattern Interrupt)** tekniğini tanımlar.
+Bu referans belgesi, dikey kısa videolarda (TikTok, Instagram Reels, YouTube Shorts) ve video metinlerinde izleyiciyi ilk saniyeden son kareye kadar tutundurmayı sağlayan **40 Evrensel Kanca, Erken Merak Tırmandırması, Bilişsel Döngü ve Sinematografik Desen Kesintisi (Pattern Interrupt)** tekniğini tanımlar.
 
 ---
 
@@ -235,5 +235,7 @@ Kullanıcı akışı kaydırırken beyni otomatik pilottadır (DMN) ve sıradaki
 - [ ] **Vaat (1.5-3.0s):** İzleyicinin videoda ne elde edeceği açıkça ilan edildi mi?
 - [ ] **Kademeli Açık Döngüler:** Value 1 ve Value 2 çıkışlarında ayrılmayı önleyen pre-drop looplar yerleştirildi mi?
 - [ ] **Optik Değişim & Niche-Contrast:** Grup IV araçlarıyla her 2 saniyede bir sektörün alışılmış monotonluğu kırıldı mı?
+- [ ] **#39 Hook Sonrası Erken Merak Tırmandırması (`2.0s–5.0s`):** İlk kancanın hemen ardından izleyiciyi 3. saniyede çıkmaktan alıkoyan büyük ödül merakı atıldı mı (*"Üstelik asıl sürpriz yarın sabah sekizde devreye giriyor!"*)?
+- [ ] **#40 Orta-Video Beğeni & Re-Watch Tetikleyicisi (`%45–55`):** Akış ortasında samimi etkileşim kesmesi (*"buraya kadar geldiysen videoyu beğenmişsindir bile!"*) ve tekrar izlemeyi teşvik eden yoğun görsel hareketlilik kurgulandı mı?
 - [ ] **Döngü Köprüsü:** Son parça #29 veya #30 tekniğiyle Frame 0'a dikişlendi mi?
 

@@ -1,6 +1,6 @@
 # İş Akışı Orkestrasyon Matrisi v4.0 (Autonomous Workflow Orchestration Matrix)
 
-> **Kapsam:** Referans video tersine mühendisliğinden Google Flow (`Omni 1.2 Flash`) / Higgsfield CLI üretimine, çift motorlu kurguya (`UniversalViralEngine v6.4` + `HyperFrames`/`Remotion`) ve $\ge 90/100$ virallik kapısına kadar tam otonom 6 aşamalı boru hattı sözleşmesi.
+> **Kapsam:** Referans video tersine mühendisliğinden format seçimine (`/video-edit-type-decide` — 4 format ve karar ağacı), Google Flow (`Omni 1.2 Flash`) / Higgsfield CLI üretimine, çok motorlu kurguya (`UniversalViralEngine v6.5` + `HyperFrames`/`Hybrid`) ve $\ge 90/100$ virallik kapısına kadar tam otonom 6 aşamalı boru hattı sözleşmesi.
 
 ---
 
@@ -9,11 +9,11 @@
 | Aşama | Adı | Sorumlu Skill / Araç | Girdiler | Çıktılar | Kalite Kapısı & İnsan Müdahalesi |
 | :---: | :--- | :--- | :--- | :--- | :--- |
 | **0** | **Tersine Mühendislik** *(Opsiyonel)* | `/video-analyze` (`orchestrate.py analyze`) | Yerel `.mp4`, klasör (`--batch`) veya `--url` (`yt-dlp`) | `blueprints/<slug>/blueprint.json`, `META_SYNTHESIS.md` | Sahne kesimleri, WPM ve SFX zirveleri çıkarıldı mı? |
-| **1** | **Otonom Plan & Manifest** | `/ai-video-prompt-generator` (`orchestrate.py plan`) | Brief + opsiyonel `--blueprint` | `prompts.md`, `prompts.json`, `video_config.json`, `pipeline_state.json` | 8–10s / parça, 18–24 kelime, 0 hardcoded timestamp. **İnsan Kapısı:** Kredi öncesi plan onayı. |
-| **2** | **AI Video Üretimi** | `orchestrate.py generate` + Browser Agent (`Google Flow`) veya `higgsfield` CLI | `prompts.json` + opsiyonel `reference_images` / `MeAvatar` | `flow_browser_job.json` → indirilen ham `.mp4` klipleri | **İnsan Kapısı (yalnızca gerekirse):** `accounts.google.com` oturum / CAPTCHA devri veya Higgsfield `--dry-run` maliyet onayı. |
-| **3** | **Otomatik İçe Alma & Doğrulama** | `orchestrate.py ingest` + `check-raw` | İndirilen `.mp4` dosyaları | `part1.mp4`, `part2.mp4`, ... (`prompts.json` `verified`) | Süre 7.5–10.5s aralığında mı? Dikey 9:16 ve ses akışı geçerli mi? |
-| **4** | **Çift Motorlu Post-Prodüksiyon** | `orchestrate.py assemble` (`/video-edit` veya `/hyperframes`) | `part*.mp4` + `video_config.json` + opsiyonel `icon.png` / `screen_record.mp4` | `outputs/final_reels.mp4` + `timeline_check.png` | Auto-VAD (`<50ms`), `-50ms` Foley pre-roll, EBU R128 (`-14 LUFS`), `De-AI` sterilizasyonu, 0 safe-zone ihlali. |
-| **5** | **Virallik & Yayın Kapısı** | `orchestrate.py audit` (`/video-virality-predictor`) | `final_reels.mp4` | `virality_report.json`, `pipeline_state.json` (`COMPLETE`) | Kompozit skor $\ge 90/100$, `+faststart`, 1080×1920. Skor `< 90` ise max 2 otonom iyileştirme turu. |
+| **1** | **Format & Otonom Plan** | `/video-edit-type-decide` + `/ai-video-prompt-generator` (`orchestrate.py plan --edit-style ...`) | Brief + `--edit-style` + opsiyonel `--blueprint` | `prompts.md`, `prompts.json` (`editing.edit_style`), `video_config.json`, `pipeline_state.json` | Format netleştirildi mi, 8–10s / parça, 18–24 kelime tamam mı? **İnsan Kapısı:** Kredi öncesi plan & format onayı. |
+| **2** | **AI Video Üretimi** | `orchestrate.py generate` + Browser Agent (`Google Flow`) veya `higgsfield` CLI *(`faceless_motion` / `threejs_diorama` ise atlanır)* | `prompts.json` + `@SahneRef` (`--vision on` uyumlu) / `@Me` | `flow_browser_job.json` → indirilen ham `.mp4` klipleri *(dış sesli formatlarda Gemini 3.8 Flash TTS seslendirme)* | `verify-part --vision on` (`gemini-3.8-flash` kimlik + arka plan kapısı). **İnsan Kapısı:** yalnızca Google login/CAPTCHA veya `--dry-run` onayı. |
+| **3** | **Otomatik İçe Alma & Doğrulama** | `orchestrate.py ingest` + `check-raw` + `verify-part --vision on` *(A-Roll gerekiyorsa)* | İndirilen `.mp4` dosyaları + referans görsel | `part1.mp4`, `part2.mp4`, ... (`prompts.json` `verified`) | Süre 5.8–10.5s, 9:16, ses akışı, Gemini Vision karakter skoru $\ge 70$ ve `drift=false`. |
+| **4** | **Çok Modlu Post-Prodüksiyon** | `orchestrate.py assemble` (`--engine viral_engine \| hyperframes \| hybrid`) | `part*.mp4` veya `composition/index.html` + `video_config.json` + `master_audio.wav` | `<icerik-slug>.mp4` (`De-AI v3.2`, HyperFrames/Hibrit için `--low-memory-mode` + `crf=19`, `threejs_diorama` için `--browser-gpu`) | Auto-VAD (`<50ms`), `-50ms` Foley, EBU R128 (`-14 LUFS`), hibrit `-g 30` keyframe stitch + 0 safe-zone ihlali. |
+| **5** | **Virallik & Yayın Kapısı** | `orchestrate.py audit` (`/video-virality-predictor`) | `<icerik-slug>.mp4` | `virality_report.json`, `pipeline_state.json` (`COMPLETE`) | Kompozit skor $\ge 90/100$, `+faststart`, 1080×1920, 16/17-kare görsel tarama. |
 
 ---
 
@@ -32,7 +32,7 @@ projects/{brand}/{slug}/
 ├── icon.png                ← (Opsiyonel) Uygulama logosu
 ├── screen_record.mp4       ← (Opsiyonel) pip_facecam / split_vertical için ekran kaydı
 ├── virality_report.json    ← /video-virality-predictor denetim kaydı
-└── final_reels.mp4         ← Yayına hazır 9:16 Master Reels (kopyası video-edit/outputs/ içinde)
+└── <icerik-slug>.mp4       ← Yayına hazır 9:16 Master Reels (örn. reels-klonla-3d-diorama.mp4)
 ```
 
 ---

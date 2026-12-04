@@ -1,20 +1,20 @@
 ---
 name: video-edit
-version: 6.4.0
+version: 6.7.0
 description: |
-  Universal Autonomous AI Video Editing & Viral Post-Production Studio (v6.4). Decoupled from specific brands to edit ANY video (SaaS, E-commerce, Mobile Apps, Automotive, Talking Heads, Creators, Podcasts). STRICTLY SPEECH-DRIVEN & AGENT-SOVEREIGN: 100% creative control to Antigravity and Claude Code via video_config.json (language, hook/badge timing, styling colors, punch zoom, subtitles, EBU R128 LUFS target).
+  Universal Autonomous AI Video Editing & Viral Post-Production Studio (v6.7 + 3-Layer Multi-Niche Sound Director + De-AI v3.2). Decoupled from specific brands to edit ANY video (SaaS, E-commerce, Mobile Apps, Finance, Health, Lifestyle, Real Estate, Talking Heads, Creators, Podcasts). STRICTLY SPEECH-DRIVEN & AGENT-SOVEREIGN: 100% creative control to Antigravity and Claude Code via video_config.json & sound_plan.json.
   Features:
   - Contextual Transition Engine: Automatically selects transitions via Whisper sentiment (Crisis/Trap -> CRT TV Glitch with scanlines; Solution/AI -> Anamorphic Light Leak; Emphasis/Cadence -> Clean Snap Cut; Scene Pivot -> Whip-Pan).
   - Universal Multi-Dimensional Framing: Circular PIP Facecam (320x320 antialiased with brand neon glow ring) and 50/50 Vertical/Horizontal Split-Screen with 4px neon divider.
-  - Neurological -50ms Acoustic Pre-Roll Anticipation: Whooshes & risers start 50ms before cut so the crest hits on the cut frame with polite non-masking volume (-19.0 dBFS vs -14.0 LUFS dialogue).
-  - Broadcast-Grade 48kHz Studio Foley Library: Sampled WAV foley (shutter_slr, cash_chime, coin_clink, paper_rustle, tactile_pop, sub_bass_50hz, glitch_zap) triggered dynamically by transcript keywords with graceful procedural fallback.
+  - 3-Layer Sound Director & Audio Bed Engine (`video-edit/core/audio_bed_engine.py` v2.2 + `assets/audio/audio_catalog.json`): Layer 1 Agent-Sovereign `<project>/sound_plan.json` (`--plan`), Layer 2 Niche-Aware Anti-Spam Fallback (`--auto-plan`, 12 universal team niches), Layer 3 On-Demand Studio Expansion (`assets/audio/`). Includes 5 studio-grade commercial-safe music beds (`neffex_free_me`, `psychology_slow`, `romantic_warm`, `mystery_suspense`, `luxury_chill`, plus `none`), vocal pocket EQ, dynamic LUFS calibration, smooth cosine breath dips, waveform-verified `align="peak"`/`align="end"` 48kHz Studio SFX (20 WAVs), and automatic CC-BY attribution surfacing.
+  - Skip-Rate Killer Opening Contract: 0.00–2.16s Single Vertical Focal Stack (Upper-Center Visual Proof + Native Curiosity Headline Pill + 1–3w Chest Captions), Banner-Blindness Top-Ribbon Hide, Anti-Cheap-Zoom Cap (<= 3/30s), Visual Attention Guides.
   - EBU R128 (-14.0 LUFS) Broadcast Mastering & Auto-VAD Zero Dead Air (<50ms).
   Use when: "edit video", "kurgula", "video edit", "montaj yap", "reels oluştur", "viral kurgu", "viral video standartları", "burn subtitles", "apply safe zones", "jump cut ekle", "cta ekle", "sound design ekle", "zero dead air", "auto edit", "otomatik kurgu", "universal edit", "video kurgu motoru".
 argument-hint: "[--input <file.mp4>] [--folder <dir>] [--config <manifest.json>] [--brand <name>] [--color <hex>] [--framing <standard|pip_facecam|split_vertical>] [--pip-source <screen.mp4>]"
 allowed-tools: Bash, view_file, write_to_file
 ---
 
-# Video Edit Skill (Universal Autonomous AI Viral Post-Production Studio v6.4)
+# Video Edit Skill (Universal Autonomous AI Viral Post-Production Studio v6.7)
 
 `video-edit`, tek bir ham video dosyasını (`--input`) veya çok parçalı çekim klasörünü (`--folder`) alıp hiçbir manuel müdahale veya harici montaj programı gerektirmeden profesyonel bir viral videoya dönüştüren **evrensel ve marka-bağımsız** otonom kurgu motorudur.
 
@@ -48,25 +48,14 @@ E-ticaret, mobil uygulama, SaaS, podcast, eğitim veya otomotiv fark etmeksizin;
 >    - **Klon / İtiraf / Sürpriz:** `camera_flash` (100ms deklanşör pozlama patlaması + `shutter_slr.wav`)
 > 3. **Zorunlu Akustik Pre-Roll (-50ms/-80ms):** Tüm geçiş SFX'leri kesim karesinden 50-80ms önce başlamalı, tepe noktası tam kesim karesinde vurmalıdır.
 > 4. **Zorunlu Kalite Kapısı:** Kurgu tamamlandığında `MasterPostProcessor.audit_transitions()` çalıştırılarak tüm geçişlerin video dosyasında fiziksel olarak aktif olduğu doğrulanmalıdır.
-> 5. **Sonsuz Döngü (Loop) ve Erken Konuşma 00:00 Giriş Sesi Yasağı (Zero-Obstruction Loop Mandate):** Video bir sonsuz döngü kurgusu içeriyorsa (`loop.type: "syntactic_hook"`) veya konuşmacı ilk 0.35 saniyede konuşmaya başlıyorsa, 00:00 anına kesinlikle hiçbir giriş sesi (`whoosh`, `sub_bass_50hz`, `impact`) ve yapay açılış flaşı **EKLENEMEZ**. Bu sesler konuşmacının ilk hecelerini örter, algıyı geciktirir ve videonun son cümlesinin başa bağlanarak kesintisiz bir döngü oluşturmasını (infinite loop illüzyonunu) tamamen bozar. Başa dönüldüğünde vokal sanki tek bir cümle gibi engelsizce akmalıdır.
+> 5. **Sonsuz Döngü (Loop) & 00:00 Vokal-Koruyucu Ses Yasası (Zero-Obstruction Loop & Sub-Hit Mandate — v6.6):** Video sentaktik bir sonsuz döngü kurgusu içeriyorsa (`loop.type: "syntactic_hook"`), 00:00 anına **hiçbir** giriş sesi veya açılış flaşı eklenmez — döngü tek bir cümle gibi engelsiz akar. Sonsuz döngü olmayan bağımsız kurgularda ise konuşmacı ilk 0.35s içinde başlasa dahi orta/üst frekanslı maskeleyici `whoosh`/flaş **YASAK**, ancak yalnızca düşük geçişli (`<= 240Hz`, `0.32s`, `-16 dBFS`) **`hook_sub_hit.wav`** alt-bas vurumu kullanılarak vokal anlaşılırlığı bozulmadan `00:00` işitsel başparmak durdurma sağlanabilir; tam gövdeli `cinema_boom_impact.wav` ise büyük görsel ifşa/B-Roll kırılımlarına saklanır.
 
 ---
 
-## 🏗️ Evrensel Mimari ve Çok Boyutlu Düzen Desteği
+## 🏗️ Kurgu Formatları & Seçim Yönlendirmesi (`/video-edit-type-decide`)
 
-Motor aşağıdaki çalışma ve çerçeveleme modlarını yerel olarak destekler:
-
-1. **Standart Tek / Çok Parçalı Dikey Kurgu (`--mode standard`):**
-   - Tek konuşmacı veya 2 parçalı AI video (Gemini Omni / Veo 3.1).
-   - Ritmik jump-cut, semantik altyazı ve dinamik rozetler.
-
-2. **Dairesel Yüzen Kamera Modu (`framing.mode: "pip_facecam"`):**
-   - Ekranda bir mobil uygulama kaydı, SaaS paneli veya web sitesi dönerken (`pip_source`); konuşmacı sağ üst veya sağ alt güvenli alana 320x320 antialiased dairesel maske ve marka renginde neon parlama halkasıyla yerleştirilir.
-
-3. **50/50 Bölünmüş Ekran Modu (`framing.mode: "split_vertical"`):**
-   - Üst %50: Konuşmacı / AI video (1080x960).
-   - Alt %50: Uygulama ekranı / İlan detayı / Ürün (1080x960).
-   - Ortada 4px marka neon ayırıcı çizgi.
+Bu skill kurgu motorunu (`UniversalViralEngine v6.5` / `HyperFrames` / `Hybrid`) uygular; **hangi edit tipinin ne olduğu, ne zaman seçileceği ve format-özel tasarım kuralları** artık tek hakikat kaynağı olarak [`/video-edit-type-decide`](../video-edit-type-decide/SKILL.md) altında tutulur (`references/edit_styles.json`). Kurguya başlamadan önce **yalnızca aktif `edit_style` dosyasına** bak:
+- `talking_head_hud` · `talking_head_pip` · `faceless_motion` · `hybrid_talking_head_motion` · `threejs_diorama` → [`../video-edit-type-decide/references/formats/`](../video-edit-type-decide/references/formats)
 
 ---
 
@@ -191,11 +180,32 @@ Antigravity veya Claude Code, kurgu direktiflerini proje klasöründeki `video_c
 ### 3. Nörolojik -50ms İşitsel Pre-Roll Anticipation
 - Whoosh ve geçiş sesleri görsel kesim karesinden **50ms önce** başlatılır; tepe noktası tam kesim anına vurarak doğal bir J-cut akustik köprüsü kurar.
 
-### 4. Gerçek 48kHz Stüdyo Foley Kütüphanesi & Ajan Tanımlı Kelime Tetikleyicileri
-- `video-edit/static/sfx/` kataloğu: `shutter_slr.wav`, `cash_chime.wav`, `coin_clink.wav`, `paper_rustle.wav`, `tactile_pop.wav`, `sub_bass_50hz.wav`, `glitch_zap.wav`, `success_chime.wav`.
-- **Ajan Tanımlı Tetikleyiciler (`triggers.foley_sfx`):** Hangi kelimelerin hangi Foley sesini tetikleyeceğine doğrudan Antigravity / Claude karar verir (`cash_chime`: ["para", "indirim", "fatura"], `shutter_slr`: ["rapor", "belge", "fotoğraf"] vb.). Ajan belirtmezse evrensel Türkçe/İngilizce sözlük güvenlik ağı olarak devreye girer.
-- **Vokal Koruma Seviyesi:** SFX tepe noktası $-19.0\text{ dBFS}$ seviyesine kalibre edilmiştir; konuşmacı vokalini ($-14.0\text{ LUFS}$) asla örtmez.
-- **Graceful Fallback:** WAV dosyası eksikse sistem otomatik matematiksel sentezleyiciye düşer; asla çökmez.
+### 4. 3 Katmanlı Evrensel Stüdyo Ses Yönetmenliği, 29 Gerçek Stüdyo Foley SFX & 5 Ticari-Güvenli Müzik (`assets/audio/` + `audio_bed_engine.py` v2.3)
+Farklı ekip üyeleri tamamen farklı nişlerde (AI/SaaS, Psikoloji/Felsefe, İlişki/Çiftler, Finans/Gizem, Lüks/Yaşam, E-Ticaret, Kişisel Marka, Eğitim, Podcast) video ürettiği için ses tasarımı **asla tek tip kör otomasyona bırakılmaz**; tüm ses varlıkları Mac & Windows uyumlu tek hakikat kaynağı olarak üst seviye **`assets/audio/`** klasöründe tutulur (sıfır symlink) ve 3 katmanlı hiyerarşi uygulanır:
+
+1. **Katman 1 (Varsayılan — Ajan Yönetmenliği / Agent-Sovereign):**
+   - Antigravity / Claude, kurguya başlamadan önce `python3 video-edit/core/audio_bed_engine.py --list-catalog` (SSOT: `assets/audio/audio_catalog.json`) ile eldeki tüm **29 gerçek stüdyo SFX** ve 5 stüdyo müzik yatağını + lisans/atıf durumlarını görür.
+   - Videonun konusuna, duygusuna, nişine ve Whisper kelime zaman damgalarına (`aroll_words.json`) bakarak proje klasörüne özel **`<proje>/sound_plan.json`** yazar ve `audio_bed_engine.py --plan <proje>/sound_plan.json` ile miksler.
+   - **SFX Anti-Spam & Anlamsal Temizlik Yasası:** 30 saniyelik konuşma videosunda **ideal tavan `6–9` temiz SFX**'tir (maks `10`); aynı kart/öğe için çıkış+uçuş+iniş şeklinde 3 efekt yığılmaz (kart başına tek imza ses), ardışık non-riser efektler arası **`>= 0.95s`** boşluk bırakılır (`qa_audit.anti_spam_warnings` ile otomatik denetlenir), para dışı konularda `coin_clink` / `cash_chime` kullanılmaz ve **kesmelere fuzuli `#cut-beat-glaze` beyaz flaşı konmaz**.
+   - *Nişe Göre Doğru Ton Örneği:* AI/SaaS/lansman/challenge'ta **`neffex_free_me`** (doğal Chorus Drop, yapay sessizlik kesintisi yok) + `hook_sub_hit` + `cinema_boom_impact` + `keyboard_type` / `ui_click`; psikoloji/felsefede **`psychology_slow`** (*Scott Buckley — The Long Dark*) + `whoosh_soft` + `sub_bass_50hz` + `heartbeat_pulse` (agresif boom/glitch YOK); ilişki/çiftler/aile/kişisel hikâyede **`romantic_warm`** (*Scott Buckley — Moonlight*) + `whoosh_soft` + `tactile_pop`; finans/gizem/uyarı/belgeselde **`mystery_suspense`** (*Scott Buckley — Sanctuary*) + `error_tone_soft` + `cash_chime` + `clock_tick`; lüks/estetik/yaşam/sakin eğitimde **`luxury_chill`** (*Liborio Conti — Mellow*) + `whoosh_soft` + `ui_click_soft` + `card_flip`; samimi podcast/UGC'de **`none`** (kuru ses + cerrahi foley).
+2. **Katman 2 (1-Tık Otonom Fallback — `--auto-plan`):**
+   - Özel `sound_plan.json` yazmadan doğrudan tek komutla çalıştırmak isteyenler için `audio_bed_engine.py --auto-plan --words aroll_words.json --cuts "2.16,8.24,16.54" --niche <niche>` devreye girer (`12` hazır evrensel `niche_profiles`, anti-spam `>=1.15s` bekleme süresi, maksimum 1 yumuşak kosinüs müzikal nefes ve kelime bazlı foley eşlemesi).
+3. **Katman 3 (Sınırsız Ekip Genişlemesi — `assets/audio/`):**
+   - Özel bir konsept (`kahve/mutfak`, `motor`, `klasik keman` vb.) katalogda olmayan bir müzik/foley gerektiriyorsa herhangi bir ticari-güvenli gerçek kayıt (Mixkit Free SFX / Pixabay Content License / CC-BY 4.0) `.mp3`/`.wav` olarak `assets/audio/music/` veya `assets/audio/sfx/` içine eklenir (`48kHz stereo`, `<=12.2kHz` 8-pole lowpass — sentetik beyaz-gürültü/sinüs üretimi YASAK), `assets/audio/audio_catalog.json` + `assets/audio/LICENSE_AND_CREDITS.md` güncellenir; tüm ekip sonraki videolarda doğrudan kullanır. *(Uyarı: Ticari kısıtlı ücretsiz siteler — ör. `freetouse.com` ücretsiz katmanı — veya ucuz synth stock döngüler YASAKTIR.)*
+
+- **Hazır 48kHz Dalga-Formu & Kulak Doğrulanmış Gerçek Stüdyo SFX Kataloğu (`assets/audio/sfx/` — 29 WAV, 0 klip, 0 sentetik gürültü):**
+  - *Kanca, Gerilim & Darbe:* `hook_sub_hit` (`0.40s <=220Hz`), `tonal_riser_short` (`1.94s align=end`), `tonal_riser_long` (`3.51s align=end`), `cinema_boom_impact` (`2.25s align=peak @0.13s`), `sub_bass_50hz` (`0.85s` organik bass), `stamp_thud` (`0.36s` fiziksel mühür/damga).
+  - *Geçişler (`align=peak`):* `whoosh_deep_impact` (`1.75s peak@0.42s`), `whoosh_cinematic_short` (`0.57s peak@0.16s`), `whoosh_fast` (`0.37s` gerçek hava geçişi), `whoosh_soft` (`0.78s` yumuşak hava geçişi), `tape_rewind` (`0.95s` mit kırma/geri sarma).
+  - *UI, Bildirim & Etkileşim:* `attention_pop` (`0.09s` tek temiz pop), `tactile_pop` (`0.30s` organik pop), `ui_click` (`0.19s` mekanik fare/buton tıkı), `ui_click_soft` (`0.13s` yumuşak tuş/UI dokunuşu), `notification_ping` (`1.02s` DM/WhatsApp/yorum), `keyboard_type` (`0.61s` prompt/chat), `error_tone_soft` (`0.25s` kırmızı bayrak/hata tonu).
+  - *Evrensel Konsept Foley:* `shutter_slr` (`0.16s` gerçek mekanik DSLR deklanşör), `card_flip` (`0.31s` sayfa/kart çevirme), `paper_rustle` (`0.46s` gerçek kağıt kayması), `clock_tick` (`0.54s` mekanik saat/süre tiki), `marker_draw` (`0.65s` kalem/alt çizgi çizimi), `heartbeat_pulse` (`0.51s` gerçek kalp atışı), `glitch_zap` (`0.42s` dokulu dijital glitch), `success_chime` (`1.05s` sıcak stüdyo çanı), `sparkle_reveal` (`1.15s` parlama/dönüşüm), `cash_chime` (`1.10s` yalnızca finans/kazanç), `coin_clink` (`0.68s` yalnızca para/kredi).
+- **Hazır 5 Stüdyo-Kalite Ticari-Güvenli Müzik Yatağı (`assets/audio/music/` — 192kbps 48kHz stereo MP3):**
+  - **`neffex_free_me`** (*NEFFEX — Free Me Instrumental*, Copyright Free / YouTube Audio Library, `start_s=19.45` → `24.76s` doğal Chorus Drop; atıf opsiyonel)
+  - **`psychology_slow`** (*Scott Buckley — The Long Dark*, CC-BY 4.0 — 1 satır atıf otomatik raporlanır)
+  - **`romantic_warm`** (*Scott Buckley — Moonlight*, CC-BY 4.0 — 1 satır atıf otomatik raporlanır)
+  - **`mystery_suspense`** (*Scott Buckley — Sanctuary*, CC-BY 4.0 — 1 satır atıf otomatik raporlanır)
+  - **`luxury_chill`** (*Liborio Conti — Mellow*, %100 Ticari Telifsiz — atıf gerekmez)
+  - **`none`** *(Kuru Ses + Cerrahi Foley)*
+- **Lineer Broadcast Mastering, Aktif-RMS SFX Dengesi & Dahili QA:** `audio_bed_engine.py`, her SFX'i algısal **aktif-RMS + güvenli tepe tavanı** (`crest` telafisi `±4.5 dB`) ile dengeleyerek tık/deklanşör ile tonlu efektler arasındaki 8–12 dB ses uçurumunu yok eder; `2400Hz -3.5dB` vokal cebi EQ + dinamik gerçek-LUFS müzik kalibrasyonu + yavaş `-1.8 dB / 360ms` tutkal ducking + lineer `-14.0 LUFS` mastering + `lowpass=12200` (De-AI ultrasonik koruma) + lineer `alimiter` (`-1.5 dBFS`, `0` klip) + dahili `qa_audit` (`cutoff_warnings` + `anti_spam_warnings`) uygular; CC-BY 4.0 parçalarda `music_attribution` satırını JSON çıktısında otomatik sunar. `MasterPostProcessor` zaten ultrasonik-temiz master sesi `-c:a copy` ile bozmadan korur.
 
 ### 5. Dengeli Güvenli Alan Tipografisi (`wrap_text_balanced`)
 - En fazla 24 karakter/satır; sağ butonların altına taşma sıfır.
@@ -239,15 +249,32 @@ Antigravity veya Claude Code, kurgu direktiflerini proje klasöründeki `video_c
   - **Son Parça (Temiz Kadraj CTA):** Tüm yan kartlar ve terminal **KAPALI**; yalnızca yakın plan konuşmacı + altyazı + alt güvenli alanda tek ferah CTA hapı (`Y < 1500`).
   - **Kutusuz Süzülen Altyazı Standardı (Box-Free Whisper Subtitles):** Whisper konuşma altyazılarının arkasında koyu/yarı-saydam dikdörtgen kutu (background pill) **KULLANILMAZ**; bunun yerine metin doğrudan sahne üzerinde **kalın siyah dış kontur (`stroke_width=4`) + yumuşak yayılımlı gölge (`GaussianBlur(5)` drop shadow)** ile havada süzülür ve tek kelimelik yetim satır bırakılmaz.
 
-### 13. Otomatik De-AI & Karşı Adli Bilişim Sterilizasyonu (`MasterPostProcessor`)
-- **Varsayılan Olarak Aktif:** `creator_mode` dahil tüm modlarda De-AI filtresi devrededir.
-- **Kriptografik & Bitstream Sıfırlama:** `-map_metadata -1`, `+bitexact`, `-bsf:v filter_units=remove_types=6` ile C2PA, XMP ve libx264 SEI NAL Type 6 etiketleri yok edilir.
-- **Analog Sensör Emülasyonu:** Zamansal foton greni (`noise=alls=6:allf=t+u`) ve mikro-keskinlik (`unsharp=5:5:0.6`) ile difüzyonun plastik tensör pürüzsüzlüğü kırılır.
-- **Zorunlu Kalite Kapısı:** Her render sonrası `verify_de_ai.py` otomatik tetiklenir; %100 temizlik onaylanmadan video finalize edilmez.
+### 13. Otomatik De-AI v3.2 & Karşı Adli Bilişim / Gerçek Sinyal Kapısı (`MasterPostProcessor` + `UniversalViralEngine`)
+- **Varsayılan Olarak Aktif (Mod A & Mod B):** `--creator` (Mod A: Sıfır Yüz Kapanması, `enable_face_break=False`) dahil tüm modlarda De-AI v3.2 devrededir.
+- **Kriptografik & Bitstream Sıfırlama (`BITEXACT_CLEAN_FLAGS`):** Hem parça budama/birleştirme (`UniversalGapCompressor`, `step_1`) hem final render (`step_4`) adımlarında `-map_metadata -1 -fflags +bitexact -flags:v +bitexact -flags:a +bitexact -bsf:v filter_units=remove_types=6` uygulanarak C2PA, XMP, SynthID, `Google Inc.`, `Lavf`/`Lavc` ve SEI NAL Type 6 izleri baş+kuyruk baytlarında sıfırlanır.
+- **Çift Kollu Alt-Piksel Harmonik Salınım & HUD-Öncesi Kamera CMOS Greni:** Hem `1.00x` (`[v_norm]`) hem `1.22x` (`[v_zoom]`) şotlarında kesintisiz `1*sin/cos` alt-piksel Lanczos kaydırması uygulanır; kalibre S-Curve + `unsharp=5:5:0.5` + `noise=alls=6:allf=t+u` (`-crf 14`) zoom sonrasında ve **Broadcast Header / Altyazı katmanları bindirilmeden hemen önce** uygulanarak HUD tipografisi %100 jilet keskinliğinde korunur (`cmos_hp_std >= 0.85`).
+- **Üçlü Kaskad Ultrasonik Kesici & Biyometrik `<= 2.55s` Şot Kilidi:** Diyalog kanalına tek geçişte `LAYER5_VOCODER_AF` (`highpass=75` + `3x lowpass 12.2/12.8/13.5kHz` + `aecho=38ms`) ve SFX miksi sonrasında `LAYER5_ULTRASONIC_LP` uygulanır (`>=13.5 kHz <= 0.00010`); `SemanticSpeechDirector` ve `enforce_biometric_viral_shots` tüm şotları `<= 2.55s` (`< 2.80s` kapısı) altında tutup ardışık ölçekleri otomatik değiştirir.
+- **Zorunlu Kalite Kapısı (`step_7`):** Her render sonunda `audit_forensics` + `audit_signals` otomatik koşar; konteyner veya sinyal eşiği şaşarsa `DeAIVerificationError` fırlatılır.
 
 ### 14. Sektörel Norm İhlali ve Smash-Cut Desen Kesintisi (Niche-Contrast Pattern Interrupt)
 - **Beklenti Kırıcı Kurgu (Expectation Violation):** Sektörün standart monotonluğunu kırmak için ilk 1.5 saniyede veya kriz anlarında beklenmedik `crt_glitch` veya 1.18x smash punch-in uygulanır.
 - **Kademeli Döngü Desteği (Cascading Loop Cues):** Senaryodaki pre-drop loop kelimeleri (*"bir şey daha var"*, *"çuvalladıkları yer"*, *"tuzak"*) algılandığında motor otomatik olarak 1.15x punch-in ve `glitch_zap` / `tactile_pop` vuruşu uygular.
+
+### 15. HyperFrames "Tactile Paper-Cut Collage" & 3D WebGL Ortak Motor Kalkanları (`faceless_motion` / `hybrid_talking_head_motion` / `threejs_diorama`)
+- **Format-Özel Kurallar:** `faceless_motion` ([`faceless-motion.md`](../video-edit-type-decide/references/formats/faceless-motion.md)), `hybrid_talking_head_motion` ([`hybrid-talking-head-motion.md`](../video-edit-type-decide/references/formats/hybrid-talking-head-motion.md)) ve `threejs_diorama` ([`threejs-diorama.md`](../video-edit-type-decide/references/formats/threejs-diorama.md)) uygulama detayları yalnızca aktif format seçildiğinde **`/video-edit-type-decide`** üzerinden okunur.
+- **Ortak İnvaryantlar:** Ardışık sahneler aynı 3-kutu SaaS şablonunu tekrarlayamaz; arka plan kağıdı **asla `scaleX(-1)` ile aynalanmaz** (`6fps ±4px`, loop uçlarında `(0,0)`), sticker titreşimi yalnız CSS `element.style.rotate` kullanır, kesikli izler `<mask>` + `path.getPointAtLength` ile sürülür, tam-kanvas `mix-blend-mode` yasaktır ve boş disk `< 10 GB` olduğunda `--low-memory-mode` + `MasterPostProcessor.finalize(..., media_type=MediaType.SYNTHETIC_AI, crf=19, preset="medium")` zorunludur (`~35–55 MB`). Teslim öncesi `16/17` kilit kare tek contact-sheet üzerinde sıfır çakışma açısından doğrulanır.
+
+### 16. Google AI Studio / Gemini 3.8 Flash TTS Seslendirme (`video-edit/tools/voiceover.py`)
+- Dış ses gerektiğinde (özellikle `faceless_motion` ve çift sesli `threejs_diorama`) `video-edit/tools/voiceover.py` üzerinden `POST /v1beta/interactions` (`model: "gemini-3.8-flash-tts"`) kullanılır. **Ses klonlama zorunlu değildir:**
+  - **Hazır AI Studio Stüdyo Sesleri (Yalnızca `GEMINI_API_KEY` yeterli):** Kullanıcı Antigravity ile konuşarak ton/cinsiyete göre hazır ses seçebilir (`--list-voices --voice-type curated` veya `--voice-type prebuilt --lang tr-TR` / `--core-only`; ör. `puck`, `fenrir`, `charon`, `laomedeia`, `kore`, `tr-tr-tutor-1`, `tr-tr-storyteller-1`) ve `--voice-id <ad>` + `--style "..."` ile doğrudan stüdyo WAV üretebilir.
+  - **Opsiyonel Ses Klonlama (`Voice Replication`):** Kendi sesini kullanmak isteyen ekip üyeleri AI Studio veya `--create-voice` ile klonlayıp aynı projenin `GEMINI_API_KEY` + `GEMINI_VOICE_ID=voice_...` çiftini `.env` içine yazar (`--list-voices --voice-type replicated` ile proje eşleşmesi doğrulanır).
+- `.env` kesinlikle `.gitignore` altında tutulur ve üretilen ses her zaman Auto-VAD + Whisper + `-14.0 LUFS` miks hattından geçirilir.
+
+### 17. Skip-Rate Kırıcı 0–2.5s Tek Dikey Odak Sütunu, Ucuz Zoom Tavanı & Görsel Dikkat Rehberleri (v6.6)
+- **Banner-Blindness Kalkanı (`0.00–2.16s`):** İlk `2.16` saniyede üst seri/marka şeridi (`#top-ribbon`) GİZLİ tutulur (soğuk bağlam gerektiren `tier_list_sorting_hud` hariç). İzleyici "reklam/kurs afişi" refleksiyle `0.4s`'te kaydırmaz.
+- **Tek Dikey Odak Sütunu (Single Vertical Focal Stack):** `0.00s` karesinde konuşmacının başı üstündeki boş duvar yerine üst-ortaya (`Y: 162..498px, X: 140..940px`) canlı görsel kanıt/grafik + hemen altına (`Y: 508..576px`) 3–6 kelimelik natif merak başlık hapı + göğüs hizasına (`Y: 950..1070px`) `1–3` kelimelik hızlı altyazı yığılır; göz tek dar eksende kilitlenir.
+- **Ucuz Zoom Spam Yasağı (Anti-Cheap-Zoom Cap):** 30 saniyede en fazla **2–3 kasıtlı push-in** yapılır; amaçsız sürekli `1.00x ↔ 1.18x` sallanma yerine sakin doğal A-Roll kadrajı + güçlü B-Roll kesmeleri ve görsel kanıtlar kullanılır.
+- **Görsel Dikkat Rehberi (Visual Attention Guide):** Kalabalık B-Roll kartlarında ve arayüz ekranlarında animasyonlu SVG yönlendirme okları (`arrow`), vurgu çerçeveleri (`highlight glow`) veya arka plan soluklaştırma ile izleyicinin gözü tek bir odak noktasına çekilir.
 
 ---
 

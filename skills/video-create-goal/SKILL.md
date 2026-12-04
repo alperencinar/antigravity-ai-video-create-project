@@ -130,6 +130,7 @@ Bu komut üretime başlamadan önce şunları otomatik tamamlar:
 ## 🚀 5. Aşama 4 — `video-create-orchestrator` Devri
 
 Kalibrasyon bittikten sonra:
-1. `python3 skills/video-create-orchestrator/scripts/orchestrate.py next --dir projects/<marka-slug> --json` çalıştır.
-2. Kullanıcıdan yalnızca gerçekten eksik fiziksel dosyaları (ör. `scene_reference.jpg` veya `screen_record.mp4`) iste.
-3. Her şey hazırsa doğrudan **`/video-create-orchestrator`** yaşam döngüsünü (Analiz → Plan → Google Flow / Higgsfield Üretim + `verify-part` Kapısı → Kurgu → `>= 90/100` Virallik Denetimi) başlat!
+1. İlk videonun kurgu tipi (`talking_head_hud`, `talking_head_pip`, `faceless_motion`, `hybrid_talking_head_motion`) net değilse tek soruda **`/video-edit-type-decide`** ([`../video-edit-type-decide/SKILL.md`](../video-edit-type-decide/SKILL.md)) ile netleştir.
+2. `python3 skills/video-create-orchestrator/scripts/orchestrate.py next --dir projects/<marka-slug> --json` çalıştır.
+3. Kullanıcıdan yalnızca gerçekten eksik fiziksel dosyaları (ör. `scene_reference.jpg` veya `screen_record.mp4`) iste.
+4. Her şey hazırsa doğrudan **`/video-create-orchestrator`** yaşam döngüsünü (Analiz → Plan → Google Flow / Higgsfield Üretim + `verify-part` Kapısı → Kurgu → `>= 90/100` Virallik Denetimi) başlat!

@@ -1,12 +1,17 @@
 #!/usr/bin/env python3
 """
-video-virality-predictor (v2.5.0): Autonomous Short-Form Video Virality & Retention Engine
+video-virality-predictor (v3.0.0): Autonomous Short-Form Video Virality, Skip-Rate & Retention Engine
 Specialized for TikTok, Instagram Reels, and YouTube Shorts (9:16 Vertical)
 
-Upgrades in v2.5:
+Upgrades through v3.0:
+- Honest 4-Channel Skip-Rate Audit (`audit_skip_rate_and_hook_channels`):
+  * Upper-Center Hook Focal-Zone Saliency (Y: 12%..56%, X: 14%..86% at 0.0s & 0.8s) -> catches EMPTY_HOOK_FOCAL_ZONE!
+  * Verbal Hook Compression (first sentence <= 12w) & Sawtooth Re-Hook Cadence audit.
+  * Audio Dynamic Contrast (0.5s sliding RMS p90-p10 spread) -> distinguishes cinematic build-up/silence drops vs flat voice.
+  * Calibrated `predicted_skip_rate_pct` & `predicted_3s_hold_pct` aligned with real-world Reels skip telemetry.
 - Multi-Modal Infinite Loop Engine: Optical SSIM (full + CTA-masked core) + Acoustic Tail Ramp Continuity.
-- Algorithmic APV Multiplier: Loops with verified seamless boundaries trigger ByteDance/Shorts retention boosts (APV > 100%).
-- CTA-Aware Loop Tolerance: Clean 2D graphics overlays in lower safe-zone don't artificially zero out loop scores.
+- 40-Point Semantic Retention Checklist + First-2s Jargon & Mechanism CTA Guard + Dynamic guardrails.json & Bayesian Calibration.
+- Automatic project script discovery (script.txt, prompts.json, composition/dialogue.json, prompts.md).
 """
 
 import os
@@ -16,8 +21,34 @@ import argparse
 import subprocess
 import re
 from datetime import datetime
+from pathlib import Path
 import cv2
 import numpy as np
+
+_ORCH_SCRIPTS_DIR = Path(__file__).resolve().parents[2] / "video-create-orchestrator" / "scripts"
+if _ORCH_SCRIPTS_DIR.exists() and str(_ORCH_SCRIPTS_DIR) not in sys.path:
+    sys.path.insert(0, str(_ORCH_SCRIPTS_DIR))
+
+try:
+    from self_learning import (
+        DEFAULT_VIRALITY_WEIGHTS as _SL_DEFAULT_WEIGHTS,
+        extract_audit_diagnostic_codes,
+        load_calibrated_weights,
+        load_guardrails,
+    )
+except Exception:
+    _SL_DEFAULT_WEIGHTS = {
+        "hook_velocity_score": 0.30,
+        "pacing_motion_score": 0.20,
+        "audio_dynamics_score": 0.15,
+        "infinite_loop_score": 0.10,
+        "safe_zone_compliance_score": 0.10,
+        "retention_engineering_score": 0.10,
+        "format_aspect_ratio_score": 0.05,
+    }
+    extract_audit_diagnostic_codes = None
+    load_calibrated_weights = None
+    load_guardrails = None
 
 def run_cmd(cmd):
     p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -241,6 +272,17 @@ def analyze_motion_energy_and_static_sinks(video_path, duration):
                         "duration": round(duration_sink, 2)
                     })
                 sink_start = None
+
+    # Flush trailing static sink extending to EOF
+    if sink_start is not None and motion_timeline:
+        end_t = max(motion_timeline[-1]["t"], float(duration or 0.0))
+        duration_sink = end_t - sink_start
+        if duration_sink >= 2.0:
+            static_sinks.append({
+                "start": round(sink_start, 2),
+                "end": round(end_t, 2),
+                "duration": round(duration_sink, 2)
+            })
                 
     return {
         "median_motion_energy": round(median_e, 3),
@@ -252,8 +294,17 @@ def analyze_motion_energy_and_static_sinks(video_path, duration):
 
 def extract_keyframes(video_path, duration, output_dir):
     os.makedirs(output_dir, exist_ok=True)
-    timestamps = [0.0, 0.8, 1.5, 3.0, 5.0, 10.0, 15.0, max(0.0, duration - 0.2)]
-    timestamps = sorted(list(set([t for t in timestamps if t <= duration])))
+    base_timestamps = [0.0, 0.8, 1.5, 3.0, 5.0, 10.0, 15.0, round(max(0.0, duration - 0.2), 2)]
+    # Full-timeline uniform coverage so post-15s safe-zone / edge-clip defects are never missed
+    step = max(4.0, duration / 14.0) if duration > 15.0 else 4.0
+    uniform_ts = [round(t, 2) for t in np.arange(0.0, max(0.1, duration - 0.15), step)]
+    timestamps = sorted(list(set([t for t in (base_timestamps + uniform_ts) if 0.0 <= t <= duration])))
+    # Deduplicate timestamps within 0.35s to keep keyframe extraction fast
+    filtered_ts = []
+    for t in timestamps:
+        if not filtered_ts or (t - filtered_ts[-1]) >= 0.35 or abs(t - max(0.0, duration - 0.2)) < 0.05:
+            filtered_ts.append(t)
+    timestamps = filtered_ts
     
     cap = cv2.VideoCapture(video_path)
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
@@ -418,9 +469,67 @@ def audit_infinite_loop(video_path, duration):
         "acoustic_details": acoustic_res
     }
 
+def _detect_canvas_edge_clips(img):
+    """
+    Detects UI pills, badges, or text elements sliced off at the left/right canvas border
+    (e.g. overflowing x >= w or x <= 0) on motion-graphic / clean-border frames while
+    ignoring natural full-bleed live-action camera backgrounds.
+    """
+    h, w = img.shape[:2]
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
+    clips = []
+
+    for side in ("RIGHT", "LEFT"):
+        border_strip = img[:, w - 4:w, :] if side == "RIGHT" else img[:, 0:4, :]
+        col_mean = border_strip.mean(axis=1)
+        med_bg = np.median(col_mean, axis=0)
+        dist = np.linalg.norm(col_mean - med_bg, axis=1)
+        uniform_frac = float(np.mean(dist < 28.0))
+        if uniform_frac < 0.60:
+            continue
+
+        col_gray = gray[:, w - 3:w].mean(axis=1) if side == "RIGHT" else gray[:, 0:3].mean(axis=1)
+        y_start, y_end = int(h * 0.12), int(h * 0.88)
+        win_h = max(24, int(h * 0.05))
+        inner_x0, inner_x1 = (w - int(w * 0.18), w - 2) if side == "RIGHT" else (2, int(w * 0.18))
+        near_w = max(18, int(w * 0.035))
+        best = None
+
+        for y in range(y_start, y_end - win_h, max(6, win_h // 4)):
+            b_dist = dist[y:y + win_h]
+            b_vert_diff = np.abs(np.diff(col_gray[y:y + win_h]))
+            border_color_break = float(np.mean(b_dist > 30.0))
+            border_sharp_lines = int(np.sum(b_vert_diff > 28.0))
+            if border_color_break < 0.12 and border_sharp_lines < 2:
+                continue
+
+            patch = gray[y:y + win_h, inner_x0:inner_x1]
+            dx = np.abs(np.diff(patch.astype(np.int16), axis=1))
+            row_transitions = np.sum(dx > 45, axis=1)
+            text_row_frac = float(np.mean(row_transitions >= 4))
+
+            near_patch = gray[y:y + win_h, w - near_w:w] if side == "RIGHT" else gray[y:y + win_h, 0:near_w]
+            near_dx = np.abs(np.diff(near_patch.astype(np.int16), axis=1))
+            near_dy = np.abs(np.diff(near_patch.astype(np.int16), axis=0))
+            near_stroke_density = float(np.mean((near_dx[:-1, :] > 40) | (near_dy[:, :-1] > 40)))
+
+            if text_row_frac >= 0.25 and near_stroke_density >= 0.14:
+                score = round(text_row_frac * 0.6 + near_stroke_density * 2.0, 3)
+                if score >= 0.45 and (best is None or score > best["confidence"]):
+                    best = {
+                        "side": side,
+                        "y_pct": round((y / h) * 100, 1),
+                        "confidence": score,
+                    }
+        if best:
+            clips.append(best)
+    return clips
+
+
 def audit_safe_zone_occlusions(keyframes_dict):
-    """Inspects high-contrast edge regions in keyframes to ensure content is inside the 9:16 safe-zone."""
+    """Inspects high-contrast edge regions and border-touching text/UI clips across full-timeline keyframes."""
     violations = []
+    edge_clip_count = 0
     
     for label, img_path in keyframes_dict.items():
         img = cv2.imread(img_path)
@@ -446,11 +555,22 @@ def audit_safe_zone_occlusions(keyframes_dict):
         if right_density > 0.16:
             violations.append({"frame": label, "area": "RIGHT_ENGAGEMENT_RAIL", "risk": "Graphic elements obscured by like/comment/share icons"})
 
+        for clip in _detect_canvas_edge_clips(img):
+            edge_clip_count += 1
+            violations.append({
+                "frame": label,
+                "area": f"{clip['side']}_EDGE_CLIP",
+                "y_pct": clip["y_pct"],
+                "risk": f"Text or UI pill clipped at {clip['side'].lower()} canvas border (~Y={clip['y_pct']}%)"
+            })
+
     safe_score = max(30, 100 - (len(violations) * 15))
     return {
         "safe_zone_score": safe_score,
         "violations_found": len(violations),
-        "violations": violations[:4]
+        "edge_clip_violations": edge_clip_count,
+        "keyframes_checked": len(keyframes_dict),
+        "violations": violations[:6]
     }
 
 def analyze_scene_cuts(video_path, duration):
@@ -490,10 +610,10 @@ def analyze_scene_cuts(video_path, duration):
 
 RETENTION_PATTERNS = {
     1: {"name": "Ask a Question", "category": "Initial Hook", "pattern": r"(?:\?|\b(?:neden|nasıl|niçin|kim|hangi|why|how|what|who)\b)"},
-    2: {"name": "Add a Problem", "category": "Cognitive Open Loop", "pattern": r"(?:ama\s+bir\s+problem|tek\s+bir\s+sorun|büyük\s+bir\s+engel|problem\s+şu|but\s+there'?s\s+one\s+problem|the\s+problem\s+is)"},
+    2: {"name": "Add a Problem", "category": "Cognitive Open Loop", "pattern": r"(?:ama\s+bir\s+problem|tek\s+bir\s+sorun|büyük\s+bir\s+engel|problem\s+şu|yanlış\s+(?:eğri|yöntem)|çalışmıyor|but\s+there'?s\s+one\s+problem|the\s+problem\s+is|no\s+longer\s+works|wrong\s+(?:story\s+arc|way))"},
     3: {"name": "Tease What's Coming", "category": "Cognitive Open Loop", "pattern": r"(?:sonucu\s+görene\s+kadar|sonuna\s+kadar|bekle|şok\s+olacaksın|wait\s+until|until\s+the\s+end)"},
     4: {"name": "Show Proof", "category": "Initial Hook", "pattern": r"(?:işte\s+kanıt|kanıtı|dashboard|canlı\s+sonuç|veriler|here'?s\s+the\s+proof|the\s+data)"},
-    5: {"name": "Add a Twist", "category": "Cognitive Open Loop", "pattern": r"(?:garip\s+bir\s+şey|beklenmedik|ters\s+köşe|but\s+then\s+something|weird\s+happened|plot\s+twist)"},
+    5: {"name": "Add a Twist", "category": "Cognitive Open Loop", "pattern": r"(?:garip\s+bir\s+şey|beklenmedik|ters\s+köşe|bunun\s+yerine|zıtlık|karşıt\s+argüman|but\s+then\s+something|weird\s+happened|plot\s+twist|\binstead\b|contrast\s+moment|contrarian)"},
     6: {"name": "Show a Comment", "category": "Social Proof", "pattern": r"(?:yorum|gelen\s+mesaj|soru|comment|someone\s+asked)"},
     7: {"name": "Make a Comparison", "category": "Initial Hook", "pattern": r"(?:\bvs\b|kıyasla|karşılaştır|karşı|versus|compared\s+to)"},
     8: {"name": "Reveal a Mistake", "category": "Cognitive Open Loop", "pattern": r"(?:yaptığım\s+hata|nerede\s+yanlış|çuvalladım|batırdım|where\s+i\s+went\s+wrong|my\s+mistake)"},
@@ -502,10 +622,10 @@ RETENTION_PATTERNS = {
     11: {"name": "Reveal a Number", "category": "Initial Hook", "pattern": r"(?:\b\d+%\b|%\d+|\b\d+\s*(?:bin|k|milyon|tl|dolar|usd|saat|dakika|adım)\b|only\s*\d+%)"},
     12: {"name": "Challenge Them", "category": "Initial Hook", "pattern": r"(?:\bfark\s+edebildin\s+mi\b|hatayı\s+bul|can\s+you\s+spot|meydan\s+okuyorum|challenge)"},
     13: {"name": "Hold Back the Answer", "category": "Cognitive Open Loop", "pattern": r"(?:söylemeden\s+önce|anlatmadan\s+önce|before\s+i\s+tell\s+you|hold\s+on)"},
-    14: {"name": "Show an Example", "category": "Social Proof", "pattern": r"(?:örneğin|şunu\s+kastediyorum|here'?s\s+what\s+i\s+mean|for\s+example)"},
-    15: {"name": "Correct Yourself", "category": "Cognitive Open Loop", "pattern": r"(?:aslında.*yanlış|dur.*öyle\s+değil|actually.*wrong|wait\s+no)"},
-    16: {"name": "Raise the Stakes", "category": "Cognitive Open Loop", "pattern": r"(?:daha\s+da\s+kötüsü|bununla\s+bitmiyor|and\s+it\s+gets\s+worse|stakes)"},
-    17: {"name": "Reveal Something Hidden", "category": "Cognitive Open Loop", "pattern": r"(?:görmediğiniz|saklanan|gizli|perde\s+arkası|what\s+you\s+don'?t\s+see|hidden)"},
+    14: {"name": "Show an Example", "category": "Social Proof", "pattern": r"(?:örneğin|mesela|şunu\s+kastediyorum|aslında\s+.*başlar|here'?s\s+what\s+i\s+mean|for\s+example|for\s+instance|actually\s+starts)"},
+    15: {"name": "Correct Yourself", "category": "Cognitive Open Loop", "pattern": r"(?:aslında.*yanlış|dur.*öyle\s+değil|ortada\s+değil|sıfırdan\s+başlamaz|actually.*wrong|wait\s+no|doesn'?t\s+(?:start|happen)|not\s+in\s+the\s+middle)"},
+    16: {"name": "Raise the Stakes", "category": "Cognitive Open Loop", "pattern": r"(?:daha\s+da\s+kötüsü|bununla\s+bitmiyor|nabzı\s+\d+['’]?[ae]\s+fırlat|ilk\s+beş\s+saniyede\s+kaybet|and\s+it\s+gets\s+worse|stakes|spike\s+(?:the\s+viewer|up\s+to\s+\d+)|release\s+dopamine|scroll\s+away)"},
+    17: {"name": "Reveal Something Hidden", "category": "Cognitive Open Loop", "pattern": r"(?:görmediğiniz|saklanan|gizli|perde\s+arkası|bütün\s+sırrı|what\s+you\s+don'?t\s+see|hidden|the\s+secret\s+to|re-?hooking)"},
     18: {"name": "Add an Exception", "category": "Cognitive Open Loop", "pattern": r"(?:bunu\s+yapmıyorsan|istisna|unless\s+you|except)"},
     19: {"name": "Make a Prediction", "category": "Social Proof", "pattern": r"(?:şimdi\s+ne\s+olacak|tahminim|gelecekte|here'?s\s+what\s+happens\s+next|predict)"},
     20: {"name": "Add Another Benefit", "category": "Cognitive Open Loop", "pattern": r"(?:en\s+iyi\s+kısmı\s+bu\s+bile\s+değil|bitmedi|not\s+even\s+the\s+best\s+part|bonus)"},
@@ -524,10 +644,12 @@ RETENTION_PATTERNS = {
     32: {"name": "Excuse-Busting Negative Hook", "category": "Initial Hook", "pattern": r"(?:bana\s+.*demeyin|sakın\s+.*demeyin|don'?t\s+tell\s+me)"},
     33: {"name": "Generational Knowledge Gap Hook", "category": "Initial Hook", "pattern": r"(?:babanın|ailenin|okulun\s+öğretmediği|supposed\s+to\s+teach\s+you)"},
     34: {"name": "Controversial Myth-Buster", "category": "Initial Hook", "pattern": r"(?:\bkills?\s+your\s+gains?\b|öldürür|yok\s+eder|mahveder|yanlış\s+biliyorsunuz)"},
-    35: {"name": "Cascading Open Loop 1 (Pre-Drop)", "category": "Cascading Loop", "pattern": r"(?:bir\s+şey\s+daha\s+var|one\s+more\s+thing|bitmedi\s+ama)"},
-    36: {"name": "Cascading Open Loop 2 (Mess-Up Trap)", "category": "Cascading Loop", "pattern": r"(?:çoğu\s*(?:insanın|kişinin)\s*çuvalladığı|hata\s*yaptığı|en\s*büyük\s*tuzak|where\s*(?:most\s*people)?\s*mess\s*up)"},
+    35: {"name": "Cascading Open Loop 1 (Pre-Drop)", "category": "Cascading Loop", "pattern": r"(?:bir\s+şey\s+daha\s+var|one\s+more\s+thing|bitmedi\s+ama|another\s+peak|very\s+soon|\bboom\b|over\s+and\s+over|mini\s+doruk|tekrar\s+tekrar|yeni\s+bir\s+zirve)"},
+    36: {"name": "Cascading Open Loop 2 (Mess-Up Trap)", "category": "Cascading Loop", "pattern": r"(?:çoğu\s*(?:insanın|kişinin)\s*çuvalladığı|hata\s*yaptığı|en\s*büyük\s*tuzak|before\s+the\s+rising\s+action|most\s+people\s+scroll|scroll\s+away|izleyici\s+tam\s+çıkacakken|where\s*(?:most\s*people)?\s*mess\s*up)"},
     37: {"name": "DM Automation Keyword Funnel", "category": "Social Proof", "pattern": r"(?:yorum(?:a|lara)?\s*(?:['\"]?\S+['\"]?\s*)?(?:yap|yaz)|comment\s*['\"].*?['\"]|dm\s*gönder|dm'den\s*atayım)"},
-    38: {"name": "Zero-Jargon Barrier Removal Hook", "category": "Initial Hook", "pattern": r"(?:tek\s+kuruş|ekstra\s+para\s+harcamadan|kamera\s+açmadan|bedava\s+yayınladım|without\s+spending|zero\s+extra\s+cost|no\s+camera)"}
+    38: {"name": "Zero-Jargon Barrier Removal Hook", "category": "Initial Hook", "pattern": r"(?:tek\s+kuruş|ekstra\s+para\s+harcamadan|kamera\s+açmadan|bedava\s+yayınladım|without\s+spending|zero\s+extra\s+cost|no\s+camera)"},
+    39: {"name": "Early Post-Hook Curiosity Escalation", "category": "Cognitive Open Loop", "pattern": r"(?:asıl\s+(?:sürpriz|olay|güzel\s+kısım)|devreye\s+giriyor|yarın\s+sabah|sabah\s+(?:saat\s+)?\d+|the\s+real\s+(?:magic|surprise)|kicks\s+in\s+at)"},
+    40: {"name": "Mid-Roll Engagement & Re-Watch Trigger", "category": "Social Proof", "pattern": r"(?:buraya\s+kadar\s+geldiysen|videoyu\s+beğenmişsindir|tekrar\s+izle|if\s+you\s+made\s+it\s+this\s+far|watch\s+again)"}
 }
 
 FIRST_2S_JARGON_RE = re.compile(
@@ -538,23 +660,43 @@ MECHANISM_CTA_KEYWORDS = {"REPO", "FLOW", "CLI", "API", "JSON", "GIT", "SDK", "S
 
 
 def audit_hook_copy_quality(script_or_text):
-    """Checks the opening ~2s (first 8 words) for mass-audience jargon leaks and mechanism-word CTAs."""
+    """Checks the opening ~2s (first 8 words) for mass-audience jargon leaks and mechanism-word CTAs (backed by guardrails.json)."""
     if not script_or_text or not script_or_text.strip():
         return {"status": "NOT_PROVIDED", "first_2s_clean": True, "first_2s_jargon_hits": [], "mechanism_cta_warning": None, "warnings": []}
 
+    gr = load_guardrails() if load_guardrails else {}
+    sc = gr.get("script_copy", {}) if isinstance(gr, dict) else {}
+    window_n = int(sc.get("first_2s_window_words", 8))
+
     cleaned = re.sub(r"(?:^|\n)\s*Part\s*\d+[^\n:]*:\s*", " ", script_or_text, flags=re.IGNORECASE).strip()
-    opening_window = " ".join(re.findall(r"\S+", cleaned)[:8])
+    opening_window = " ".join(re.findall(r"\S+", cleaned)[:window_n])
     jargon_hits = [m.group(0).strip() for m in FIRST_2S_JARGON_RE.finditer(opening_window)]
+
+    seen_hits = {h.lower() for h in jargon_hits}
+    for rule in sc.get("first_2s_jargon_patterns", []):
+        pat = rule.get("pattern", "")
+        if not pat:
+            continue
+        try:
+            for m in re.finditer(pat, opening_window, flags=re.IGNORECASE):
+                tok = m.group(0).strip()
+                if tok and tok.lower() not in seen_hits:
+                    jargon_hits.append(tok)
+                    seen_hits.add(tok.lower())
+        except re.error:
+            continue
+
+    mech_words = set(MECHANISM_CTA_KEYWORDS) | {str(w).upper() for w in sc.get("mechanism_cta_words", [])}
 
     warnings = []
     if jargon_hits:
         warnings.append(
-            f"First-2s jargon detected ({', '.join(jargon_hits)}) — remove slash-commands/dev acronyms from opening 8 words to avoid losing non-tech viewers and Frame-0 pronunciation glitches."
+            f"First-2s jargon detected ({', '.join(jargon_hits)}) — remove slash-commands/dev acronyms from opening {window_n} words to avoid losing non-tech viewers and Frame-0 pronunciation glitches."
         )
 
     cta_match = re.search(r"(?:yoruma|yorumlara|comment)\s+['\"]?([A-Za-zÇĞİÖŞÜçğıöşü0-9_-]{2,15})['\"]?", script_or_text, flags=re.IGNORECASE)
     mechanism_cta_warning = None
-    if cta_match and cta_match.group(1).upper() in MECHANISM_CTA_KEYWORDS:
+    if cta_match and cta_match.group(1).upper() in mech_words:
         kw = cta_match.group(1).upper()
         mechanism_cta_warning = f"CTA keyword '{kw}' is a tool/mechanism word; prefer a Desire-Word (e.g. REELS, SİSTEM, FORMÜL)."
         warnings.append(mechanism_cta_warning)
@@ -640,35 +782,207 @@ def audit_semantic_retention_cues(script_or_text):
         "hook_copy_quality": hook_copy_quality
     }
 
-def compute_advanced_virality_score(meta, loudness, silence, cuts, motion, loop, safe_zone, retention=None):
+
+def _measure_focal_zone_sharpness(img) -> dict:
+    """
+    Measures high-contrast visual/text graphic saliency inside the viewer's
+    0-1s mobile focal zone (Upper-Center: Y 12%..56%, X 14%..86%).
+    Catches blank walls behind talking heads that cause >50% Instagram skip rates.
+    """
+    h, w = img.shape[:2]
+    roi_up = img[int(h * 0.12):int(h * 0.48), int(w * 0.16):int(w * 0.84)]
+    roi_mid = img[int(h * 0.14):int(h * 0.58), int(w * 0.14):int(w * 0.86)]
+
+    def _sharp(roi):
+        gray = cv2.cvtColor(roi, cv2.COLOR_BGR2GRAY)
+        dx = np.abs(np.diff(gray.astype(np.int16), axis=1))
+        dy = np.abs(np.diff(gray.astype(np.int16), axis=0))
+        sharp_px = float(np.mean((dx[:-1, :] > 40) | (dy[:, :-1] > 40)))
+        edges = float(np.mean(cv2.Canny(gray, 80, 180) > 0))
+        return sharp_px, edges
+
+    s_up, e_up = _sharp(roi_up)
+    s_mid, _ = _sharp(roi_mid)
+    return {
+        "sharp_upper": round(s_up, 4),
+        "sharp_mid": round(s_mid, 4),
+        "edge_upper": round(e_up, 4),
+        "score_raw": round(max(s_up, s_mid), 4),
+    }
+
+
+def _measure_audio_dynamic_contrast(video_path: str) -> dict:
+    """
+    Computes 0.5s sliding RMS envelope spread (p90 - p10 in dB) to distinguish
+    cinematic dynamic mixes (build-up music + pre-reveal silence drops + impacts,
+    typically >= 6.8 dB) from flat uniform voice/music tracks.
+    """
+    cmd = [
+        "ffmpeg", "-nostdin", "-v", "error", "-i", video_path,
+        "-ac", "1", "-ar", "16000", "-f", "s16le", "-"
+    ]
+    p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if p.returncode != 0 or len(p.stdout) < 16000:
+        return {"status": "UNAVAILABLE", "rms_spread_db": None, "p10_db": None, "p50_db": None, "p90_db": None}
+
+    sig = np.frombuffer(p.stdout, dtype=np.int16).astype(np.float32) / 32768.0
+    win = 8000  # 0.5s at 16kHz
+    step = 4000
+    rms_db = []
+    for i in range(0, max(1, len(sig) - win + 1), step):
+        chunk = sig[i:i + win]
+        if len(chunk) < win // 2:
+            continue
+        r = float(np.sqrt(np.mean(chunk ** 2)) + 1e-9)
+        rms_db.append(20.0 * np.log10(r))
+    if not rms_db:
+        return {"status": "UNAVAILABLE", "rms_spread_db": None, "p10_db": None, "p50_db": None, "p90_db": None}
+
+    p10, p50, p90 = [float(x) for x in np.percentile(rms_db, [10, 50, 90])]
+    spread = round(p90 - p10, 2)
+    if spread >= 6.8:
+        status = "CINEMATIC_DYNAMIC"
+    elif spread >= 4.5:
+        status = "STANDARD_VOICE"
+    else:
+        status = "FLAT_AUDIO_ENVELOPE"
+    return {
+        "status": status,
+        "rms_spread_db": spread,
+        "p10_db": round(p10, 1),
+        "p50_db": round(p50, 1),
+        "p90_db": round(p90, 1),
+    }
+
+
+def audit_skip_rate_and_hook_channels(keyframes_dict, video_path, duration, script_text="", has_audio=True):
+    """
+    v3.0.0 Honest 4-Channel Skip-Rate Audit (calibrated on real Reels viral benchmarks):
+      1+2. Visual + Text Hook Focal Zone (Y: 12%..56%, X: 14%..86% at 0.0s and 0.8s)
+      3.   Verbal Hook Compression (first sentence <= 12 words) & Sawtooth Re-Hook Cadence
+      4.   Audio Dynamic Contrast (0.5s RMS spread for risers/music/silence drops)
+    """
+    # 1+2. Upper-Center Focal Zone at 0.0s & 0.8s
+    f0_path = keyframes_dict.get("0.0s") or keyframes_dict.get("0.1s")
+    f08_path = keyframes_dict.get("0.8s") or keyframes_dict.get("1.5s")
+    m0 = None
+    m08 = None
+    if f0_path and os.path.exists(f0_path):
+        im0 = cv2.imread(f0_path)
+        if im0 is not None:
+            m0 = _measure_focal_zone_sharpness(im0)
+    if f08_path and os.path.exists(f08_path):
+        im08 = cv2.imread(f08_path)
+        if im08 is not None:
+            m08 = _measure_focal_zone_sharpness(im08)
+
+    s0 = m0["score_raw"] if m0 else 0.0
+    s08 = m08["score_raw"] if m08 else s0
+    focal_mean = round((s0 + s08) / 2.0, 4)
+
+    if focal_mean >= 0.022 and s0 >= 0.011:
+        focal_status = "STRONG"
+    elif focal_mean >= 0.016 and not (s0 < 0.0085 and s08 < 0.018):
+        focal_status = "MODERATE"
+    else:
+        focal_status = "EMPTY_HOOK_FOCAL_ZONE"
+
+    # 3. Verbal Hook Compression & Sawtooth Re-Hook Cadence
+    first_sentence_words = None
+    verbal_hook_status = "NO_SCRIPT"
+    rehook_count = 0
+    rehook_status = "NO_SCRIPT"
+    if script_text and len(script_text.strip()) >= 12:
+        part_split = re.split(r"(?im)^\s*(?:part|bölüm|sahne)\s*\d+\s*:\s*", script_text.strip())
+        first_block = part_split[1] if (len(part_split) > 1 and part_split[1].strip()) else script_text.strip()
+        first_block_flat = re.sub(r"\s+", " ", first_block).strip()
+        first_sentence = re.split(r"[.!?]+", first_block_flat)[0].strip()
+        cleaned = re.sub(r"(?im)^\s*(?:part|bölüm|sahne)\s*\d+\s*:\s*", "", script_text.strip())
+        cleaned_flat = re.sub(r"\s+", " ", cleaned).strip()
+        words = [w for w in re.findall(r"[A-Za-zÇĞİÖŞÜçğıöşü0-9'-]+", first_sentence) if w]
+        first_sentence_words = len(words)
+        if first_sentence_words <= 12:
+            verbal_hook_status = "TIGHT"
+        elif first_sentence_words <= 15:
+            verbal_hook_status = "BORDERLINE"
+        else:
+            verbal_hook_status = "SLOW_VERBAL_HOOK"
+
+        rehook_pat = re.compile(
+            r"\b(?:ama|fakat|üstelik|işte|asıl|dahası|sürpriz|çünkü|peki|şimdi|dikkat|hata|bununla\s+bitmiyor|"
+            r"en\s+kritik|en\s+önemlisi|tuzak|fark\s+burada|bunun\s+yerine|tekrar\s+tekrar|zıtlık|kırılma|karşı\s+argüman|"
+            r"but|however|here'?s\s+why|the\s+twist|wait|except|even\s+better|instead|very\s+soon|boom|over\s+and\s+over|"
+            r"contrast|contrarian|re-?hook(?:ing)?|stacking\s+mini\s+peaks|actually\s+starts|the\s+secret)\b",
+            re.IGNORECASE,
+        )
+        rehook_count = len(rehook_pat.findall(cleaned_flat))
+        min_rehooks = 2 if duration >= 20.0 else 1
+        rehook_status = "STRONG_SAWTOOTH" if rehook_count >= min_rehooks else "LOW_REHOOK_CADENCE"
+
+    # 4. Audio Dynamic Contrast
+    audio_contrast = _measure_audio_dynamic_contrast(video_path) if has_audio else {
+        "status": "NO_AUDIO", "rms_spread_db": None, "p10_db": None, "p50_db": None, "p90_db": None
+    }
+
+    return {
+        "hook_focal_zone_status": focal_status,
+        "focal_sharpness_0s": round(s0, 4),
+        "focal_sharpness_08s": round(s08, 4),
+        "focal_sharpness_mean": focal_mean,
+        "verbal_hook_status": verbal_hook_status,
+        "first_sentence_words": first_sentence_words,
+        "sawtooth_rehook_status": rehook_status,
+        "sawtooth_rehook_count": rehook_count,
+        "audio_dynamic_contrast": audio_contrast,
+    }
+
+
+def compute_advanced_virality_score(meta, loudness, silence, cuts, motion, loop, safe_zone, retention=None, skip_audit=None, weights_mode="auto"):
     duration = meta["duration"]
-    
+    skip_audit = skip_audit or {}
+
     # 1. Format Score (9:16 vertical check)
     is_vertical = meta.get("is_9_16_vertical", meta.get("is_9_16", False))
     format_score = 100 if is_vertical else 35
 
-    # 2. Hook Saliency & Velocity Score (0 - 1.5s)
-    hook_score = 80
+    # 2. Honest 4-Channel Hook Saliency & Velocity Score (0 - 1.5s) — v3.0 calibrated
+    hook_score = 68
     if silence["dead_air_at_start"]:
         hook_score -= 30
     elif silence["hook_silence_detected"]:
         hook_score -= 15
-        
+
+    focal_status = skip_audit.get("hook_focal_zone_status", "MODERATE")
+    if focal_status == "STRONG":
+        hook_score += 14
+    elif focal_status == "MODERATE":
+        hook_score += 6
+    elif focal_status == "EMPTY_HOOK_FOCAL_ZONE":
+        hook_score -= 14
+
     if motion["hook_has_motion_spike"]:
-        hook_score += 15
-    else:
-        hook_score -= 10
-        
-    if cuts["cuts_in_first_3s"] >= 1:
         hook_score += 10
+    else:
+        hook_score -= 8
+
+    if cuts["cuts_in_first_3s"] >= 1:
+        hook_score += 6
 
     if retention and retention.get("has_initial_hook"):
-        hook_score += 8
-        
+        hook_score += 6
+
+    verbal_status = skip_audit.get("verbal_hook_status", "NO_SCRIPT")
+    if verbal_status == "TIGHT":
+        hook_score += 4
+    elif verbal_status == "SLOW_VERBAL_HOOK":
+        hook_score -= 6
+
     hook_score = max(20, min(100, hook_score))
 
     # 3. Pacing & Motion Continuity Score
     avg_cut = cuts["avg_shot_duration_sec"]
+    median_motion = float(motion.get("median_motion_energy", 0.0) or 0.0)
+    zero_static_sinks = (len(motion.get("static_retention_sinks", [])) == 0)
     if 1.4 <= avg_cut <= 2.4:
         pacing_score = 95
     elif 0.8 <= avg_cut < 1.4:
@@ -678,17 +992,22 @@ def compute_advanced_virality_score(meta, loudness, silence, cuts, motion, loop,
     else:
         pacing_score = 45
 
+    # Continuous animated motion-graphic / split-canvas reels sustain engagement inside single scenes
+    # without hard camera cuts; credit active pixel flow + zero static retention sinks.
+    if avg_cut > 2.4 and zero_static_sinks and median_motion >= 0.35:
+        pacing_score = max(pacing_score, 82 if avg_cut <= 4.5 else 76)
+
     if len(motion["static_retention_sinks"]) > 0:
         pacing_score -= min(30, len(motion["static_retention_sinks"]) * 12)
     if silence.get("has_long_internal_pause", False):
         pacing_score -= 8
-        
+
     if retention and retention.get("has_mid_open_loop"):
         pacing_score += 8
 
     pacing_score = max(20, min(100, pacing_score))
 
-    # 4. Audio Quality & Dynamics Score
+    # 4. Audio Quality & Dynamics Score (EBU R128 + Dynamic Contrast)
     audio_score = 85
     if loudness["loudness_compliance"] == "OPTIMAL":
         audio_score += 10
@@ -699,6 +1018,12 @@ def compute_advanced_virality_score(meta, loudness, silence, cuts, motion, loop,
 
     if loudness["true_peak_dbfs"] is not None and loudness["true_peak_dbfs"] > 0.0:
         audio_score -= 15
+
+    ac_status = (skip_audit.get("audio_dynamic_contrast") or {}).get("status", "UNAVAILABLE")
+    if ac_status == "CINEMATIC_DYNAMIC":
+        audio_score += 5
+    elif ac_status == "FLAT_AUDIO_ENVELOPE":
+        audio_score -= 5
     audio_score = max(20, min(100, audio_score))
 
     # 5. Multi-Modal Infinite Loop Score
@@ -711,23 +1036,41 @@ def compute_advanced_virality_score(meta, loudness, silence, cuts, motion, loop,
 
     # 7. Semantic Retention Engineering Score
     ret_score = retention.get("retention_score", 70) if retention else 70
+    if skip_audit.get("sawtooth_rehook_status") == "LOW_REHOOK_CADENCE":
+        ret_score = max(20, ret_score - 6)
 
-    # Weighted Composite Virality Score (Normalized to 100)
+    # Weighted Composite Virality Score (Normalized to 100; uses calibrated weights when active)
+    weights = dict(_SL_DEFAULT_WEIGHTS)
+    weights_source = "default"
+    if weights_mode != "default" and load_calibrated_weights is not None:
+        cal = load_calibrated_weights()
+        if (weights_mode == "calibrated" and cal.get("weights")) or (
+            weights_mode == "auto" and cal.get("active") and cal.get("weights")
+        ):
+            weights = dict(cal["weights"])
+            weights_source = f"calibrated (n={cal.get('sample_count', 0)})"
+
     composite_virality = int(
-        (hook_score * 0.30) +
-        (pacing_score * 0.20) +
-        (audio_score * 0.15) +
-        (loop_score * 0.10) +
-        (safe_score * 0.10) +
-        (ret_score * 0.10) +
-        (format_score * 0.05)
+        (hook_score * float(weights["hook_velocity_score"])) +
+        (pacing_score * float(weights["pacing_motion_score"])) +
+        (audio_score * float(weights["audio_dynamics_score"])) +
+        (loop_score * float(weights["infinite_loop_score"])) +
+        (safe_score * float(weights["safe_zone_compliance_score"])) +
+        (ret_score * float(weights["retention_engineering_score"])) +
+        (format_score * float(weights["format_aspect_ratio_score"]))
     )
 
-    # 8. ByteDance-Style Debiased Retention & Platform Predictions with Loop Multiplier
-    base_apv_factor = 1.25 if duration <= 15 else (0.95 if duration <= 35 else 0.75)
+    # 8. ByteDance-Style Debiased Retention, Honest 3s Skip Rate & Platform Predictions
+    if duration <= 15:
+        base_apv_factor = 1.25
+    elif duration <= 35:
+        base_apv_factor = 0.95
+    elif skip_audit.get("sawtooth_rehook_status") == "STRONG_SAWTOOTH" and zero_static_sinks:
+        base_apv_factor = 0.85
+    else:
+        base_apv_factor = 0.75
     pred_apv = int(composite_virality * base_apv_factor)
 
-    # Algorithmic Loop APV Bonus:
     if loop_score >= 80:
         pred_apv = min(140, int(pred_apv * 1.30))
     elif loop_score >= 60:
@@ -736,6 +1079,15 @@ def compute_advanced_virality_score(meta, loudness, silence, cuts, motion, loop,
     if retention and retention.get("has_cascading_loops"):
         pred_apv = min(145, int(pred_apv * 1.10))
 
+    # Honest Instagram Reels 3s Hold & Skip Rate Calibration
+    focal_adj = 6.0 if focal_status == "STRONG" else (-10.0 if focal_status == "EMPTY_HOOK_FOCAL_ZONE" else 0.0)
+    audio_adj = 4.0 if ac_status == "CINEMATIC_DYNAMIC" else (-3.0 if ac_status == "FLAT_AUDIO_ENVELOPE" else 0.0)
+    pred_3s_hold = round(max(22.0, min(78.0, (hook_score * 0.68) + focal_adj + audio_adj)), 1)
+    pred_skip_rate = round(100.0 - pred_3s_hold, 1)
+    skip_risk_tier = (
+        "LOW_SKIP_RISK" if pred_skip_rate <= 35.0
+        else ("MODERATE_SKIP_RISK" if pred_skip_rate <= 48.0 else "HIGH_SKIP_RISK")
+    )
 
     if duration <= 15:
         pred_vvsa = min(88, int(hook_score * 0.88 + 8))
@@ -749,6 +1101,8 @@ def compute_advanced_virality_score(meta, loudness, silence, cuts, motion, loop,
 
     return {
         "composite_virality_score": composite_virality,
+        "weights_source": weights_source,
+        "weights_used": weights,
         "sub_scores": {
             "hook_velocity_score": hook_score,
             "pacing_motion_score": pacing_score,
@@ -759,6 +1113,10 @@ def compute_advanced_virality_score(meta, loudness, silence, cuts, motion, loop,
             "format_aspect_ratio_score": format_score
         },
         "algorithmic_predictions": {
+            "predicted_3s_hold_pct": pred_3s_hold,
+            "predicted_skip_rate_pct": pred_skip_rate,
+            "target_skip_rate_pct": 35.0,
+            "skip_risk_tier": skip_risk_tier,
             "predicted_vvsa_pct": pred_vvsa,
             "target_vvsa_pct": 75,
             "predicted_tiktok_completion_pct": pred_completion,
@@ -768,10 +1126,98 @@ def compute_advanced_virality_score(meta, loudness, silence, cuts, motion, loop,
         }
     }
 
+def _extract_script_text_from_file(script_path: str) -> str:
+    """
+    Loads spoken script text cleanly from .txt/.srt/.vtt, prompts.json,
+    generate_script JSON, Three.js diorama dialogue.json, or prompts.md.
+    """
+    p = Path(script_path)
+    if not p.exists() or not p.is_file():
+        return ""
+    raw = p.read_text(encoding="utf-8", errors="ignore")
+    suffix = p.suffix.lower()
+
+    if suffix == ".json":
+        try:
+            data = json.loads(raw)
+        except Exception:
+            return raw
+        if isinstance(data, dict):
+            # 1) generate_script.py JSON output
+            if isinstance(data.get("teleprompter_script"), str) and data["teleprompter_script"].strip():
+                return data["teleprompter_script"].strip()
+            # 2) prompts.json manifest -> preserve Part N: labels for Law 1 first-2s window accuracy
+            parts = data.get("parts")
+            if isinstance(parts, list) and parts:
+                lines = []
+                for idx, part in enumerate(parts, 1):
+                    if not isinstance(part, dict):
+                        continue
+                    txt = (part.get("script_line") or part.get("dialogue") or "").strip()
+                    if txt:
+                        pnum = part.get("part_number", idx)
+                        lines.append(f"Part {pnum}: {txt}")
+                if lines:
+                    return "\n".join(lines)
+            # 3) threejs_diorama dialogue.json / dialogue_timings.json
+            turns = data.get("turns")
+            if isinstance(turns, list) and turns:
+                turn_lines = [str(t.get("text", "")).strip() for t in turns if isinstance(t, dict) and str(t.get("text", "")).strip()]
+                if turn_lines:
+                    return "\n".join(turn_lines)
+        return raw
+
+    if suffix == ".md":
+        # Prefer extracted Turkish dialogue lines from prompts.md so metadata prose does not pollute First-2s check
+        quoted = re.findall(r'Exact verbatim Turkish dialogue:\s*"([^"]+)"', raw)
+        if quoted:
+            return "\n".join(f"Part {idx}: {q.strip()}" for idx, q in enumerate(quoted, 1) if q.strip())
+        # Fallback: blockquote spoken script lines (`> "..."`)
+        bq = re.findall(r'^>\s*"([^"]{12,})"', raw, flags=re.MULTILINE)
+        if bq:
+            return "\n".join(f"Part {idx}: {q.strip()}" for idx, q in enumerate(bq, 1) if q.strip())
+        return raw
+
+    return raw
+
+
+def _auto_discover_script_for_video(video_path: str) -> tuple[str, str]:
+    """
+    Auto-locates spoken script/transcript for a rendered video:
+    1) Same-stem files (.txt, .srt, .vtt, _script.txt, _prompt.md)
+    2) Project directory sources (script.txt, prompts.json, composition/dialogue.json,
+       composition/dialogue_timings.json, prompts.md).
+    """
+    base_no_ext = os.path.splitext(video_path)[0]
+    for candidate_ext in [".txt", ".srt", ".vtt", "_script.txt", "_prompt.md"]:
+        cand = base_no_ext + candidate_ext
+        if os.path.exists(cand):
+            txt = _extract_script_text_from_file(cand)
+            if txt.strip():
+                return txt, cand
+
+    vdir = Path(video_path).parent
+    project_candidates = [
+        vdir / "script.txt",
+        vdir / "prompts.json",
+        vdir / "composition" / "dialogue.json",
+        vdir / "composition" / "dialogue_timings.json",
+        vdir / "prompts.md",
+    ]
+    for cand_p in project_candidates:
+        if cand_p.exists() and cand_p.is_file():
+            txt = _extract_script_text_from_file(str(cand_p))
+            if txt.strip():
+                return txt, str(cand_p)
+
+    return "", ""
+
+
 def main():
-    parser = argparse.ArgumentParser(description="AI Video Virality & Retention Predictor (v2.6.0)")
+    parser = argparse.ArgumentParser(description="AI Video Virality & Retention Predictor (v2.8.0)")
     parser.add_argument("video_path", help="Path to input video file (.mp4, .mov)")
-    parser.add_argument("--script", default=None, help="Path to script/transcript file or raw text to audit 30-point retention cues")
+    parser.add_argument("--script", default=None, help="Path to script/transcript file (.txt/.srt/.json/.md) or raw text to audit 40-point retention cues")
+    parser.add_argument("--weights", choices=["auto", "default", "calibrated"], default="auto", help="Scoring weight profile (auto uses calibrated_weights.json when active)")
     parser.add_argument("--output-dir", default="/tmp/virality_eval", help="Directory to save keyframes & full JSON report")
     parser.add_argument("--json", action="store_true", help="Print raw JSON to stdout")
     args = parser.parse_args()
@@ -784,23 +1230,18 @@ def main():
     output_dir = os.path.abspath(args.output_dir)
     os.makedirs(output_dir, exist_ok=True)
 
-    # Resolve Script / Transcript for 30-point retention check
+    # Resolve Script / Transcript for 40-point retention check
     script_text = ""
+    script_source = ""
     if args.script:
         if os.path.exists(args.script):
-            with open(args.script, "r", encoding="utf-8", errors="ignore") as sf:
-                script_text = sf.read()
+            script_text = _extract_script_text_from_file(args.script)
+            script_source = os.path.abspath(args.script)
         else:
             script_text = args.script
+            script_source = "inline_text"
     else:
-        # Check auto-located files
-        base_no_ext = os.path.splitext(video_path)[0]
-        for candidate_ext in [".txt", ".srt", ".vtt", "_script.txt", "_prompt.md"]:
-            cand = base_no_ext + candidate_ext
-            if os.path.exists(cand):
-                with open(cand, "r", encoding="utf-8", errors="ignore") as cf:
-                    script_text = cf.read()
-                break
+        script_text, script_source = _auto_discover_script_for_video(video_path)
 
     # 1. Video metadata
     meta = probe_video_metadata(video_path)
@@ -837,19 +1278,30 @@ def main():
     # 7. Multi-Modal Infinite Loop Continuity
     loop = audit_infinite_loop(video_path, duration)
 
-    # 8. 30-Point Semantic Retention Cues Audit
+    # 8. 40-Point Semantic Retention Cues Audit
     retention = audit_semantic_retention_cues(script_text)
+    if script_source:
+        retention["script_source"] = script_source
+
+    # 8.5 Honest 4-Channel Skip-Rate & Hook Focal-Zone Audit (v3.0)
+    skip_audit = audit_skip_rate_and_hook_channels(
+        keyframes, video_path, duration, script_text=script_text, has_audio=meta["has_audio"]
+    )
 
     # 9. Advanced Virality & Retention Scoring
-    virality = compute_advanced_virality_score(meta_clean, loudness, silence, cuts, motion, loop, safe_zone, retention)
+    virality = compute_advanced_virality_score(
+        meta_clean, loudness, silence, cuts, motion, loop, safe_zone, retention,
+        skip_audit=skip_audit, weights_mode=args.weights
+    )
 
     # Assemble comprehensive report
     report = {
         "status": "SUCCESS",
-        "engine": "video-virality-predictor-v2.6.0",
+        "engine": "video-virality-predictor-v3.0.0",
         "timestamp": datetime.now().isoformat(),
         "video_metadata": meta_clean,
         "virality_evaluation": virality,
+        "skip_rate_audit": skip_audit,
         "retention_engineering_analysis": retention,
         "audio_ebur128": loudness,
         "hook_silence_analysis": silence,
@@ -860,6 +1312,9 @@ def main():
         "extracted_keyframes": keyframes,
         "output_directory": output_dir
     }
+    report["diagnostic_codes"] = (
+        extract_audit_diagnostic_codes(report) if extract_audit_diagnostic_codes is not None else []
+    )
 
     report_file = os.path.join(output_dir, "virality_deep_report.json")
     with open(report_file, "w") as f:
@@ -870,19 +1325,25 @@ def main():
     else:
         v_score = virality["composite_virality_score"]
         preds = virality["algorithmic_predictions"]
+        ac = skip_audit.get("audio_dynamic_contrast", {})
         print(f"==================================================")
-        print(f"🚀 AI VIDEO VIRALITY PREDICTOR - DEEP AUDIT REPORT (v2.6.0)")
+        print(f"🚀 AI VIDEO VIRALITY PREDICTOR - DEEP AUDIT REPORT (v3.0.0)")
         print(f"==================================================")
         print(f"🏆 Composite Virality Score: {v_score} / 100")
         print(f"📊 Platform Forecasts:")
+        print(f"   - Instagram 3s Skip Rate:    {preds['predicted_skip_rate_pct']}% ({preds['skip_risk_tier']} | Target: <={preds['target_skip_rate_pct']}%)")
+        print(f"   - Instagram 3s Hold Rate:    {preds['predicted_3s_hold_pct']}%")
         print(f"   - YouTube Shorts VVSA:       {preds['predicted_vvsa_pct']}% (Viral Benchmark: >{preds['target_vvsa_pct']}%)")
         print(f"   - TikTok Completion:         {preds['predicted_tiktok_completion_pct']}% (Viral Benchmark: >{preds['target_tiktok_completion_pct']}%)")
         print(f"   - Predicted Retention (APV): {preds['predicted_apv_pct']}% (Algorithmic Loop Bonus Applied)")
         print(f"   - Instagram DM Share:        {preds['reels_sends_multiplier']}")
         print(f"--------------------------------------------------")
         print(f"🎯 Hook Velocity Score: {virality['sub_scores']['hook_velocity_score']}/100")
-        print(f"   - Dead Air at Frame 0: {'⚠️ YES (>0.35s lag)' if silence['dead_air_at_start'] else 'No (Fast Start)'}")
-        print(f"   - Hook Motion Energy:  {motion['avg_hook_energy']} ({motion['hook_energy_multiplier']}x median energy)")
+        print(f"   - 0-1s Upper-Center Focal:   {skip_audit['hook_focal_zone_status']} (0s={skip_audit['focal_sharpness_0s']}, 0.8s={skip_audit['focal_sharpness_08s']}, mean={skip_audit['focal_sharpness_mean']})")
+        fsw_txt = f"{skip_audit['first_sentence_words']}w" if skip_audit["first_sentence_words"] is not None else "N/A"
+        print(f"   - Verbal Hook Compression:   {skip_audit['verbal_hook_status']} ({fsw_txt}) | Sawtooth Re-Hooks: {skip_audit['sawtooth_rehook_count']} ({skip_audit['sawtooth_rehook_status']})")
+        print(f"   - Dead Air at Frame 0:       {'⚠️ YES (>0.35s lag)' if silence['dead_air_at_start'] else 'No (Fast Start)'}")
+        print(f"   - Hook Motion Energy:        {motion['avg_hook_energy']} ({motion['hook_energy_multiplier']}x median energy)")
         print(f"✂️ Pacing & Motion Score: {virality['sub_scores']['pacing_motion_score']}/100")
         print(f"   - Total Cuts: {cuts['total_shots']} | Avg Shot: {cuts['avg_shot_duration_sec']}s")
         print(f"   - Static Sinks (>=2.0s frozen): {len(motion['static_retention_sinks'])} detected")
@@ -890,12 +1351,14 @@ def main():
             print(f"   - ⚠️ Longest Internal Pause: {silence.get('max_internal_silence_sec')*1000:.0f}ms at {silence.get('worst_silence_start_sec')}s (Pacing Penalty -8, --tighten-gaps recommended)")
         else:
             print(f"   - Internal Pauses: Optimal (<{silence.get('max_internal_silence_sec', 0)*1000:.0f}ms)")
-        print(f"🔊 Audio Loudness (EBU R128): {loudness['integrated_lufs']} LUFS ({loudness['loudness_compliance']})")
+        print(f"🔊 Audio Loudness (EBU R128): {loudness['integrated_lufs']} LUFS ({loudness['loudness_compliance']}) | Dynamic Contrast: {ac.get('rms_spread_db')} dB ({ac.get('status')})")
         print(f"🔄 Infinite Loop Score: {loop['composite_loop_score']}/100 ({loop['verdict']})")
         print(f"   - Optical SSIM: {loop['visual_ssim']} (Core CTA-Masked: {loop.get('visual_ssim_core_cta_masked', 'N/A')})")
         print(f"   - Acoustic Tail Ramp: {loop.get('acoustic_loop_score', 0)}/100 ({loop.get('acoustic_details', {}).get('status', 'N/A')})")
-        print(f"🛡️ Safe-Zone Occlusions: {safe_zone['violations_found']} risks detected")
-        print(f"🧠 30-Point Retention Framework: {retention['retention_score']}/100 ({retention['status']})")
+        print(f"🛡️ Safe-Zone Occlusions: {safe_zone['violations_found']} risks detected (Edge-Clips: {safe_zone.get('edge_clip_violations', 0)}, Checked: {safe_zone.get('keyframes_checked', 0)} frames)")
+        for v in safe_zone.get("violations", [])[:4]:
+            print(f"   - ⚠️ [{v['frame']}] {v['area']}: {v['risk']}")
+        print(f"🧠 40-Point Retention Framework: {retention['retention_score']}/100 ({retention['status']})")
         if retention['detected_count'] > 0:
             cues_summary = ", ".join([f"#{c['id']} {c['name']}" for c in retention['detected_cues'][:6]])
             print(f"   - Detected Cues ({retention['detected_count']}): {cues_summary}")

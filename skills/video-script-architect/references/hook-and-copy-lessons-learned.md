@@ -83,3 +83,106 @@ Bu belge, gerçek viral Reels senaryo iterasyonlarında (Video 19 & Video 20 aç
 | **Açık Soru / Merak Boşluğu** | **`"Peki nasıl mı?--"`** | `"...sistemi kurduk. Peki nasıl mı?-- İşte bu 3 adımla..."` |
 
 **Zorunlu Test:** Kapanış cümlesinin son parçası ile Part 1'in ilk cümlesini tek bir cümle gibi **yüksek sesle birleştirip oku**; tek bir yapay duraklama veya anlam kırığı varsa bağlacı değiştir.
+
+---
+
+## Yasa 8 — Hook Sonrası Erken Merak Tırmandırması (`2–5s`), Orta-Video Beğeni Kancası & Re-Watch Görsel Yoğunluk
+
+**Sorun:** İlk 2 saniyelik kanca başparmağı durdursa bile izleyici 3. saniyede *"fikri anladım"* deyip çıkabilir veya videoyu beğenmeden/tekrar izlemeden kaydırabilir.
+
+**Üçlü İzlenme Süresi (Watch-Time) Mimarisi (`Video 35` Kanıtlı — `94/100`):**
+1. **Hook Sonrası Erken Merak Tırmandırması (`2.0s–5.0s` Post-Hook Curiosity Escalation):** Kancayla beraber veya kancanın hemen ardından (`8.5s`'yi beklemeden!) videonun en şaşırtıcı ödülünü/olayını açık uçlu bir **merak kancası** olarak erken at:
+   - Örnek: *"Üstelik asıl sürpriz yarın sabah saat sekizde kendi kendine devreye giriyor!"* / *"Asıl tüyler ürperten özellik birazdan açılıyor!"*
+2. **Orta-Video Mikro Etkileşim Kırıcısı (`%45–55` Akış — Mid-Roll Engagement Interrupt):** Değer anlatımının tam ortasında izleyiciye gülümseyerek doğrudan seslen:
+   - Örnek: *"İşte asıl güzel kısım burada başlıyor — buraya kadar geldiysen videoyu beğenmişsindir bile!"* (Hem beğeni sinyali hem dikkati sıfırlama sağlar).
+3. **Yeniden İzletme Görsel Yoğunluğu (`Re-Watch Visual Density`):** Ekrandaki interaktif katman (`HyperFrames` animasyonları, canlı sayaçlar, üst `#hud-top-pill` telemetrisi, terminal akışları, çift karakter mimik/dudak tepkisi) izleyicinin ilk izlemede tüm detayları yakalayamayacağı kadar zengin ama göz yormayacak şekilde kurgulanır; böylece hem tekrar izlenme (re-watch) artar hem ilk 2 saniyeden finale kadar kopukluk sıfırlanır.
+
+---
+
+## Yasa 9 — Sıfır Belirsizlikli Konu/Bağlam Çapası (`0–2s` Sesli + Kalıcı Görsel Başlık & Sessiz-İzleme Karar Hapı)
+- **Kök Sorun (Video 36 Canlı Kullanıcı Geri Bildirimi):** Liste/Tier-List formatında doğrudan 1. maddeye (*"Her gün paylaşmak önemsiz..."*) girildiğinde ve üst panoda yalnızca sütun adları (`ÇOK ÖNEMLİ / ÖNEMSİZ / ZARAR VERİR`) yazıp videonun konusu yazmadığında, soğuk veya sesi kapalı izleyici videonun **neyin üzerine olduğunu** ilk 2 saniyede çözemeyip kaydırabilir.
+- **Zorunlu 3 Kural:**
+  1. **İlk 5 Kelimede Konu Çapası (Senaryo):** Tier-List ve liste videolarında konuşmanın ilk 5 kelimesi içinde konunun/platformun adı açıkça geçmelidir (*"Reels algoritmasında her gün paylaşmak önemsiz..."* gibi).
+  2. **Kalıcı Üst Konu Şeridi (Görsel HUD):** `tier_list_sorting_hud` vb. panolu formatlarda 3 sütunun hemen üstünde (`Y: 90..144px`) tek satırlık yüksek kontrastlı konu başlığı (`2026 REELS ALGORİTMASI · NE İŞE YARAR?`) video boyunca sabit durur.
+  3. **İki Aşamalı Soru → Karar+Sebep Hapı:** Madde açılırken soruyu gösteren orta hap, kart sütuna uçarken karar rengine dönüp **2 kelimelik net sebebi** yazar (`ZARAR VERİR · ORGANİK ERİŞİM DÜŞER`); böylece sesi tamamen kapalı izleyen biri bile içeriği %100 anlar.
+
+---
+
+## Yasa 10 — 4 Kanallı Eşzamanlı Hook (`0.00–1.8s`) & Tek Dikey Odak Sütunu (Skip Rate <%35 Kapısı)
+
+**Kök Sorun (7 Referans Viral Video Çapraz Analizi + Gerçek >%50 Skip Rate Verisi):**
+İzleyici ilk `0.5s–1.8s` içinde videonun değerini göz hizasında görmezse veya steril tek renk duvar + üstte büyük kurumsal şerit görünce *"reklam / eğitim satışı"* alarmı alırsa ilk cümle bitmeden kaydırır.
+
+**Zorunlu 4 Kanal (Aynı Anda `0.00–1.8s` İçinde Ateşlenir):**
+1. **Visual Hook (`Y: 165–510px` Üst-Orta Odak):** Boş duvar yerine somut görsel kanıt/kontrast (çöken grafik, canlı ekran, gerçek nesne/prop veya fiziksel aksiyon/yukarı işaret).
+2. **Text Curiosity Headline (`Y: 515–595px` Alın Üstü):** `3–6` kelimelik native Instagram hap başlık (*"Kaydettiğini hiç çekmedin ❌"*, *"90 Altını Yayınlatmayan AI"*).
+3. **Verbal Hook (`<= 8` Kelime / `<= 2.2s`):** İlk cümle 3.5 saniyeye yayılmaz; ilk `1.8–2.2s` içinde tek bir net soru, negatif itiraz, otorite sıkıştırması veya ezber bozan iddia patlar.
+4. **Audio Hook:** `0.00s`'de konuşmayı örtmeyen `<=220Hz` temiz `hook_sub_hit.wav` (`-16.5 dBFS`, yumuşak nişlerde opsiyonel) + `assets/audio/music/` stüdyo kataloğundan nişe uygun ticari-güvenli müzik (`neffex_free_me`, `psychology_slow`, `romantic_warm`, `mystery_suspense`, `luxury_chill` veya `none`).
+
+**Tek Dikey Odak Sütunu:** İlk `2.5s`'de tam genişlik kurumsal üst HUD şeridi GİZLENİR (reklam körlüğünü kırar); göz yalnızca `[Görsel Kanıt] → [Merak Başlığı] → [1–3 Kelimelik Hızlı Altyazı] → [Konuşmacı Yüzü]` dikey ekseninde kalır.
+
+---
+
+## Yasa 11 — 10 Kanıtlı 280M+ Hook Şablonu & 20 Testere Dişi Re-Hook Kütüphanesi
+
+### 10 Kanıtlı Viral Hook Şablonu (Türkçe Uyarlı)
+1. **Hatırlanacak Hack:** *"Sana asla unutmayacağın bir [X] taktiği göstereyim."*
+2. **Dur + Yerine Bunu Yap (`stop_do_instead`):** *"[X] yapmayı bırak, yerine bunu yap."*
+3. **Uzman Reddi:** *"Bir [uzman] olarak kendi işimde asla yapmayacağım [N] şey."*
+4. **Yanlış Yapıyorsun (`doing_it_wrong`):** *"[X] işini başından beri yanlış yapıyorsun."*
+5. **Çoğu Kişi Bilmiyor:** *"Çoğu kişi bunu bilmiyor ama [gizli sistem/gerçek]..."*
+6. **Kimlik Hedefleme:** *"Eğer [X]'in varsa / [persona] isen, bunu kesin dinle."*
+7. **Zaman Sıkıştırma:** *"[N] yıllık [X] tecrübesini 60 saniyeye sığdırdım."*
+8. **Eğer Yapamıyorsan:** *"Eğer [X] yapamıyorsan, eksiğin tam olarak [Y]."*
+9. **Sektör Sırrı (`industry_secret`):** *"[Sektör/Ajanslar] bu sırrı açığa çıkardığım için benden nefret edecek."*
+10. **Yasak Hissi (`illegal_to_know`):** *"Bilmesi neredeyse haksız avantaj sayılan [N] [araç/taktik]."*
+
+### 20 Testere Dişi Re-Hook Tekniği (Her 4–7 Saniyede Merakı Yeniden Yükselt)
+Tek hook ile başlayan videoda merak sürekli düşer. Her 4–7s'de aşağıdakilerden biriyle merak eğrisi yukarı vurulur:
+1. Bir soruyu yanıtla, hemen yeni soru sor.
+2. Beklemedikleri bir şey göster.
+3. Sonucu umursamaları için yeni neden ver.
+4. Her adımı bir öncekinden daha büyük/zor yap.
+5. Yarı yolda yeni bir problem/engel çıkar.
+6. Sırada ne olacağını tahmin ettir.
+7. Hedefe ne kadar yaklaştığını göster (görsel sayaç/ilerleme).
+8. Gelecek olandan küçük önizleme (sneak peek) ver.
+9. Yaygın bir inancı somut kanıtla çürüt.
+10. İki olası sonuç sun.
+11. Geri sayım veya süre sınırı ekle.
+12. Fark etmedikleri bir detayı ok/highlight ile göster.
+13. Kısa, doğrudan alakalı mikro hikâye anlat.
+14. Şaşırtıcı bir çıktı/sonuç göster.
+15. Anlatmak yerine canlı test et.
+16. Hangisi daha iyi görmek için 2 şeyi yan yana kıyasla.
+17. Popüler bir tavsiyenin ne zaman çuvalladığını göster.
+18. Büyük sonuçtan önce küçük kazanımlar göster.
+19. Cevabı tek seferde değil parça parça aç.
+20. Tek seçenek kalana kadar diğerlerini ele.
+
+---
+
+## Yasa 12 — Payoff Sonda, Satış Son %20'de, Müzik Sessizlik Düşüşü & "Ekran Görüntüsü Al" Kilidi
+
+- **Ödül Sonda (Payoff at End):** Ana çözüm/ödül videonun %70–85 bandında verilir; videonun ilk %65'i saf değer, merak ve kanıttır (satış/kontenjan/CTA yalnızca son `3–5s`'ye sıkıştırılır).
+- **Sinematik Müzik Sessizlik Düşüşü (Silence Drop):** Büyük kırılmadan veya ana ödülden `0.6–1.0s` önce arka plan müziği `-inf dB`'ye kesilir (konuşma kesilmez!); böylece ses çıplak ve sinematik biçimde öne çıkar, ardından `cinema_boom_impact.wav` ile ödül patlar.
+- **Tonal Riser & Aşırı Zoom Yasağı:** Kırılma öncesinde `tonal_riser_short.wav` gerilimi tırmandırır; dijital kamera zoomu 30s videoda en fazla `2–3` bilinçli vurguyla sınırlandırılır (mekanik zoom spam'ı videoyu ucuz gösterir).
+- **"Ekran Görüntüsü Al" Kapanış Seçeneği:** Liste/şablon/kontrol listesi videolarında finalde `1.2–2.0s` temiz özet kartı (`Ekran görüntüsü al`) gösterilerek kullanıcı durdurma (pause) ve re-watch süresi maksimize edilir.
+
+
+### Law 12 & 13: Modern Story Arc (70/100 -> 90/100 Testere Dişi) & Kapanış Esnekliği
+- Kısa döngülü 18–35s reklamlarda **Cascading Value-Loop** (`--closing-mode loop`) geçerliyken, 45–90s eğitim/storytelling Reels videolarında izleyiciyi **0'dan yavaş ısındırma yerine ilk 4s'de `70/100` bağlam + 5–15s'de `90/100` zıtlık zirvesi + art arda `Peak / Release` döngüleri + final %20 temiz arzu CTA (`--closing-mode clean_cta`)** kullanılır.
+- Gerçek kamera tek çekimlerde (`--clip-mode real_camera`), AI klip 21-kelime (`8.04s`) parça sınırı yerine kesintisiz ~150–220 WPM nefesli konuşma akışı esas alınır.
+
+---
+
+## Yasa 13 — Tüm Konuşmada Yüz Yüze İnteraktif Prosodi & Duygu Akışı (Video 43 `#55`)
+
+Omni 1.2 Flash'ta yalnızca tek bir ara cümlenin (örn. Part 2 `"Şimdi bak:"`) canlı çıkıp kalan 20 saniyenin düz okunmasını önlemek için **tüm konuşma parçalarına** konuşma ritmi ve duygu vurgusu dokunur:
+
+| Parça / Faz | Sözel Ritim & Noktalama Kalıbı | Tetiklediği Yüz/El Performansı |
+| :--- | :--- | :--- |
+| **Part 1 — Kanca & İtiraz** | Kısa çarpıcı açılış + virgül/ünlem kesmesi (`"...yapmadan!"` / `"ama asıl olay..."`) | Savunma kıran hızlı el itirazı → odaklı güven |
+| **Part 2 — Direkt Çözüm** | İki nokta es'i (`"Şimdi bak:"`, `"Bak şuna:"`, `"Adım 1:"`) + görsel fiiller | `:` es'inde ~0.4s göz kilidi/işaret parmağı → iki elle inşaa |
+| **Part 3 — Yüz Yüze Sorgu** | Doğrudan izleyiciye ikili kıyas (`"Sence A mı, yoksa B mi?"`) | Sol-sağ avuç tartma + sorgulayıcı perde yükselmesi |
+| **Part 4 — Davet & Döngü** | Vurgulu CTA anahtar kelimesi + askıda `--` bağlacı (`"Böylece--"`, `"Çünkü--"`) | Sıcak açık avuç davet → Frame-0 nötr kapanış + yükselen ton |

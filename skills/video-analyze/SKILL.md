@@ -1,10 +1,10 @@
 ---
 name: video-analyze
-version: 1.2.0
+version: 1.3.0
 description: |
-  Reverse-engineer and clone viral short-form marketing videos (TikTok, Instagram Reels, YouTube Shorts). Extracts shot cuts, Whisper word cadence, audio SFX spikes, and generates 1-click cloning blueprints and product reskins.
+  Reverse-engineer and clone viral short-form marketing videos (TikTok, Instagram Reels, YouTube Shorts). Extracts shot cuts, Whisper word cadence, audio SFX spikes, Vision-based Visual Format DNA (`visual_dna` -> edit style & novel format discovery), and generates 1-click cloning blueprints and product reskins.
   Use when: "video analyze", "analyze reference video", "deconstruct video", "rakip video analizi", "video klonla", "viral video dna", "reverse engineer video", "clone video", "video blueprint", "extract video cadence", "run video analyze", "videoyu analiz et".
-argument-hint: "[--input <path/to/video.mp4>] [--folder <path/to/dir>] [--output <path>] [--reskin <product_name>]"
+argument-hint: "[--input <path/to/video.mp4>] [--folder <path/to/dir>] [--output <path>] [--vision auto|on|off] [--reskin <product_name>]"
 allowed-tools: Bash, view_file, write_to_file
 tags:
   - video-reverse-engineering
@@ -27,7 +27,7 @@ user-invocable: true
 1. **Shot-by-Shot Timeline Extraction:** Uses FFmpeg scene detection (`select='gt(scene,0.25)'`) to capture exact jump-cut points and pacing.
 2. **Whisper Word-Level Cadence:** Quantifies exact speaking speed (WPM), speech onset latency, and word-by-word timestamps.
 3. **Acoustic SFX Mapping:** Discovers audio RMS peaks and whoosh/hit/bass drop triggers using 100ms energy analysis.
-4. **Visual Keyframe Archiving:** Extracts scaled vertical frames at each shot transition (`frames/shot_XX.jpg`).
+4. **Visual Keyframe Archiving & Visual Format DNA (`--vision auto|on|off`):** Extracts scaled vertical frames at each shot transition (`frames/shot_XX.jpg`), builds a 6-frame `visual_dna_sheet.jpg`, dynamically loads all registered edit styles from `edit_styles.json`, and runs OpenCV heuristics + `gemini-3.8-flash` Vision analysis to classify `visual_dna` (`visual_medium`, `is_3d_cgi`, `has_live_human_face`, `mascot_count`, `has_diegetic_screen`, `estimated_speakers`, `matched_style`, `match_confidence`, `is_novel_format`, `novel_style_candidate.slug`, `novel_style_candidate.feasibility_score`) directly inside `blueprint.json` and `blueprint.md` for open-set edit style routing.
 5. **Batch Processing & Meta-Synthesis:** Analyzes entire folders of reference videos and distills a single `META_SYNTHESIS.md` winning formula.
 6. **1-Click Product Reskinning:** Clones the reference video's proven retention pacing for a new SaaS or e-commerce product.
 
@@ -86,3 +86,9 @@ python3 skills/video-analyze/scripts/adapt_concept.py \
 ## 📚 References & Standards
 * [Reverse Engineering Rubric](references/reverse-engineering-rubric.md) — 5-layer video forensic taxonomy.
 * [Cloning & Reskin Guide](references/cloning-and-reskin-guide.md) — Step-by-step adaptation instructions.
+
+
+## 🆕 Alt Kutu Yüz Tespiti, Story-Arc Süre Katmanları & N-Sahneli Adaptasyon
+- **`_build_even_contact_sheet` Yükseltmesi:** `haarcascade_frontalface_default.xml` + `alt2.xml` + `equalizeHist` ve bölünmüş düzenler (`split_graphic_talking_head`) için alt yarıya 2x yakınlaştırılmış ROI taraması yapar.
+- **`narrative_arc_analysis` & `cloning_template` (1–12 Parça):** Videoyu `micro_loop` / `standard_ad_30s` / `story_arc_long` sınıflarına ayırır; `recommended_source_mode` (`real_camera_or_multipart` | `ai_clips`), `recommended_ai_parts` (`1..12`) ve her parça için ~16–22 kelimelik `part_targets` üretir.
+- **`adapt_concept.py`:** Sabit 2-3 sahne yerine blueprint parça/süre yapısına göre `1..12` sahneli uyarlama çıktısı verir.

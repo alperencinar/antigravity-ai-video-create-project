@@ -9,75 +9,80 @@ into matching 2-part generative prompts and an EDL timeline respecting the exact
 import os
 import sys
 import json
+import math
 import argparse
 from pathlib import Path
 from datetime import datetime
 
 
 def adapt_blueprint_to_product(blueprint_path: Path, product_name: str, pain_point: str, solution_feature: str, audience: str, output_dir: Path) -> dict:
-    """Transforms a reference blueprint into a customized production pack for the target product."""
+    """Transforms a reference blueprint into an N-part or real-camera production pack matching original cadence."""
     if not blueprint_path.exists():
         raise FileNotFoundError(f"Blueprint JSON not found: {blueprint_path}")
 
     with open(blueprint_path, "r", encoding="utf-8") as f:
         bp = json.load(f)
 
-    # Extract reference metrics
-    target_dur = bp.get("cloning_template", {}).get("target_duration_sec", 15.0)
-    target_wpm = bp.get("cloning_template", {}).get("target_wpm", 150.0)
+    cloning = bp.get("cloning_template", {})
+    target_dur = float(cloning.get("target_duration_sec") or bp.get("metadata", {}).get("duration") or 15.0)
+    target_wpm = float(cloning.get("target_wpm") or bp.get("speech_analysis", {}).get("wpm") or 150.0)
     if target_wpm <= 0:
         target_wpm = 150.0
 
-    total_words = bp.get("speech_analysis", {}).get("total_words", 40)
+    total_words = int(bp.get("speech_analysis", {}).get("total_words") or 0)
     if total_words <= 0:
-        total_words = int((target_dur / 60.0) * target_wpm)
+        total_words = max(20, int((target_dur / 60.0) * min(target_wpm, 175.0)))
 
-    # Word distribution: 45% Hook/Problem, 55% Solution/CTA
-    p1_words = int(total_words * 0.45)
-    p2_words = total_words - p1_words
+    n_parts = int(cloning.get("recommended_ai_parts") or max(2, min(12, math.ceil(target_dur / 8.5))))
+    source_mode = cloning.get("recommended_source_mode") or ("real_camera_or_multipart" if target_dur > 36.0 else "ai_clips")
+    part_targets = cloning.get("part_targets") or []
+    part_dur_each = round(target_dur / n_parts, 2)
+    words_per_part = max(16, min(21, int(round(total_words / n_parts))))
 
-    p1_dur = round(target_dur * 0.48, 2)
-    p2_dur = round(target_dur - p1_dur, 2)
-
-    # Construct prompt architecture tailored to product
-    p1_prompt = (
-        f"Cinematic 9:16 vertical video, photorealistic modern lighting. "
-        f"Subject showing visible tension/struggle with {pain_point}. "
-        f"Target audience: {audience}. "
-        f"Rapid camera motion with intense optical flow, thumb-stopping visual urgency. "
-        f"Zero onset latency (<0.1s), spoken words delivered with high pace."
-    )
-
-    p2_prompt = (
-        f"Seamless continuation of Part 1. Lighting, wardrobe, and scene anchor maintained. "
-        f"Hero solution reveal: {product_name} solving the problem ({solution_feature}). "
-        f"Crisp focal stabilization, clean glassmorphic mobile app card overlay, "
-        f"App Store & Google Play CTA badges in lower safe-zone. Ending on a smooth dissolve loop."
-    )
+    scenes = []
+    for idx in range(1, n_parts + 1):
+        pt = part_targets[idx - 1] if idx - 1 < len(part_targets) else {}
+        role = pt.get("role") or (
+            "Hook (70/100 Context)" if idx == 1 else ("Payoff + CTA" if idx == n_parts else f"Sawtooth Beat #{idx - 1}")
+        )
+        sc_dur = float(pt.get("target_duration_sec") or min(9.5, part_dur_each))
+        sc_words = int(pt.get("ai_clip_word_target") or words_per_part)
+        if idx == 1:
+            prompt = (
+                f"Cinematic 9:16 vertical video. Subject opens immediately at 00:00 with zero dead air, highlighting {pain_point} "
+                f"for {audience}. High-contrast upper visual proof card + crisp framing, ~{sc_words} words."
+            )
+        elif idx == n_parts:
+            prompt = (
+                f"Seamless continuation of Part {idx - 1}. Deliver final payoff for {product_name} ({solution_feature}) "
+                f"and desire-anchored single-word comment CTA in clean safe-zone framing, ~{sc_words} words."
+            )
+        else:
+            prompt = (
+                f"Seamless continuation of Part {idx - 1}. {role}: reveal contrast/solution step for {product_name} "
+                f"({solution_feature}), alternating full talking-head and top animated data-chart split, ~{sc_words} words."
+            )
+        scenes.append({
+            "part_number": idx,
+            "scene": f"Part {idx}: {role}",
+            "duration": sc_dur,
+            "target_word_count": sc_words,
+            "prompt": prompt,
+        })
 
     edl_structure = {
         "project_name": f"{product_name.lower().replace(' ', '_')}_cloned_campaign",
         "adapted_from_blueprint": str(blueprint_path.name),
         "target_duration": target_dur,
+        "recommended_source_mode": source_mode,
+        "parts_count": n_parts,
         "pacing": {
             "target_wpm": target_wpm,
-            "part1_words": p1_words,
-            "part2_words": p2_words
+            "words_per_part": words_per_part,
+            "part1_words": scenes[0]["target_word_count"],
+            "part2_words": scenes[1]["target_word_count"] if len(scenes) > 1 else scenes[0]["target_word_count"],
         },
-        "scenes": [
-            {
-                "scene": "Part 1: Viral Hook & Agitation",
-                "duration": p1_dur,
-                "target_word_count": p1_words,
-                "prompt": p1_prompt
-            },
-            {
-                "scene": "Part 2: Solution & Conversion CTA",
-                "duration": p2_dur,
-                "target_word_count": p2_words,
-                "prompt": p2_prompt
-            }
-        ]
+        "scenes": scenes,
     }
 
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -85,11 +90,20 @@ def adapt_blueprint_to_product(blueprint_path: Path, product_name: str, pain_poi
     with open(out_json, "w", encoding="utf-8") as f:
         json.dump(edl_structure, f, ensure_ascii=False, indent=2)
 
+    scenes_md = ""
+    for sc in scenes:
+        scenes_md += (
+            f"### {sc['scene']} ({sc['duration']}s — Target: {sc['target_word_count']} words)\n"
+            "```text\n"
+            f"{sc['prompt']}\n"
+            "```\n\n"
+        )
+
     out_md = output_dir / "campaign_brief.md"
     md_content = f"""# 🚀 Adapted Video Campaign: `{product_name}`
 
 > **Generated by Google Antigravity (`video-analyze` / `adapt_concept.py`)**  
-> *Faithfully cloned from reference blueprint: `{blueprint_path.name}` ({target_dur}s @ {target_wpm} WPM).*
+> *Cloned from reference blueprint: `{blueprint_path.name}` ({target_dur}s @ {target_wpm} WPM · {n_parts} parts · `{source_mode}`).*
 
 ---
 
@@ -98,28 +112,18 @@ def adapt_blueprint_to_product(blueprint_path: Path, product_name: str, pain_poi
 * **Audience:** {audience}
 * **Core Pain Point:** {pain_point}
 * **Hero Solution:** {solution_feature}
-* **Pacing Standard:** {target_wpm} WPM ({p1_words}w Part 1 / {p2_words}w Part 2)
+* **Pacing Standard:** {target_wpm} WPM (~{words_per_part} words / 8s clip across {n_parts} parts)
 
 ---
 
-## 🎬 Generative Prompt Sequences (Omni / Veo / Higgsfield)
+## 🎬 Generative Prompt Sequences ({n_parts} Parts)
 
-### Part 1: Hook & Problem Tension ({p1_dur}s — Target: {p1_words} words)
-```text
-{p1_prompt}
-```
-
-### Part 2: Solution & Conversion CTA ({p2_dur}s — Target: {p2_words} words)
-```text
-{p2_prompt}
-```
-
----
+{scenes_md}---
 
 ## 🛠️ Next Production Steps
-To render this adapted campaign into a master Reel:
-1. Ingest generated `part1.mp4` and `part2.mp4` into `video-edit/workspace/raw/`.
-2. Run `@skills/video-edit` to execute Whisper kinetic subtitles and EBU R128 mastering.
+To build this adapted campaign via `/video-create-orchestrator`:
+1. Run `orchestrate.py plan --product-name "{product_name}" --value-prop "{solution_feature}" --blueprint "{blueprint_path}" --parts {n_parts}` (add `--source-mode real_camera` if filming yourself).
+2. Assemble and verify `>= 90/100` virality via `orchestrate.py run`.
 """
     with open(out_md, "w", encoding="utf-8") as f:
         f.write(md_content)
