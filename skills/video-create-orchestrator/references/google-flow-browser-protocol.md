@@ -26,6 +26,7 @@ Eğer `prompts.json` içinde yerel referans görseller (`reference_images`) tan�
    - Alt ajan anında `NEEDS_LOGIN` veya `NEEDS_CAPTCHA` ile durur.
    - Orkestratör kullanıcıya açık tarayıcı panelinde girişi/doğrulamayı tamamlamasını söyler.
    - Kullanıcı *"hazır / giriş yaptım"* dediğinde **yeni alt ajan açılmaz**; mevcut `conversationId` üzerine `send_message` gönderilerek aynı oturum sekmesinden devam edilir.
+3. **Kişilik Hakkı (Yüz/Görünüm) Onayı — SEC-8:** `@<SahneRef>`, referans fotoğraf veya `@Me` avatarı Flow'a yüklenmeden önce geçerli bir onay kaydı olmalıdır (`orchestrate.py consent --status` → `VALID`). `generate` onay yoksa iş paketi üretmez (`exit 2`). Onay cümlesini kullanıcıya göster; `--confirm` yalnızca kullanıcı sohbette açıkça kabul ettikten sonra verilir. Görünen kişi başkasıysa imzalı onay belgesi (`--evidence`) ve bitiş tarihi (`--expires`) zorunludur.
 
 ---
 
@@ -99,7 +100,7 @@ python3 skills/video-create-orchestrator/scripts/orchestrate.py run \
 ```
 
 Bu komut sırasıyla:
-1. `ingest` → indirilen klipleri kronolojik olarak `part1.mp4`, `part2.mp4`... diye proje klasörüne yerleştirir,
-2. `check-raw` → `ffprobe` ile 8–10s süre, 9:16 oran ve ses akışını doğrular,
+1. `ingest` → indirilen klipleri kronolojik olarak `part1.mp4`, `part2.mp4`... diye proje klasörüne yerleştirir. İçe alınan her kaynak (yol, boyut, mtime, SHA-256) `<proje>/ingest_log.json` içine kaydedilir; parça parça akışta (her turda tek klip indirip `ingest` çalıştırmak) daha önce içe alınmış indirme ya da içeriği zaten bir parçada olan dosya **asla tekrar kopyalanmaz**, yeni indirme sıradaki boş parçaya (ya da `check-raw`'ın reddettiği parçanın yerine; reddedilen dosya `rejected/` klasörüne taşınır) gider. Planlı parçalardan biri hâlâ boşken yeni dosya yoksa `ingest` exit 1 verir; `prompts.json` yoksa ve bulunan her dosya zaten bir `partN.mp4` yuvasındaysa exit 0 ile "yeni klip yok" der. `--overwrite` bu kaydı yok sayar ve tüm yuvaları baştan eşler,
+2. `check-raw` → `ffprobe` ile planlı parçaların (`prompts.json` part hedefleri, manifest yoksa `partN.mp4`) 9:16 dikey oranını (ekran döndürmesi dahil: 90/270° döndürülmüş yatay kodlu telefon klibi dikeydir), ses akışını ve varlığını doğrular. Yatay/kare, sessiz veya okunamayan planlı klip ya da eksik parça varsa her parça için Türkçe neden yazar, `all_passed=false` döner ve **exit 2** ile durur; `run` bu durumda kurguyu başlatmaz, `next` ise `READY_TO_GENERATE` / `regenerate_rejected_parts` ile reddedilen parçayı Flow'da yeniden üretip `ingest` ile içe almayı söyler. `real_camera` çekimi (`raw_talk.*`) yalnızca uyarı alır; `framing.screen_source` ekran kaydı ve planlı olmayan diğer dosyalar bilgi olarak raporlanır ve koşuyu durdurmaz. 8–10s dışı süre yalnızca uyarıdır. Parça parça `ingest` sonrası otomatik kontrolde henüz üretilmemiş parçalar "BEKLENİYOR" sayılır ve hata vermez,
 3. `assemble` → `video_config.json` ile `/video-edit` (veya `/hyperframes`) kurgusunu çalıştırır,
 4. `audit` → `/video-virality-predictor` ile $\ge 90/100$ virallik kapısını doğrular ve `virality_report.json` kaydeder.

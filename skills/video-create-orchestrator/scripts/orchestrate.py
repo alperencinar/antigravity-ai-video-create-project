@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """
-video-create-orchestrator (v4.2.0): Autonomous Smart & Self-Learning Pipeline Orchestrator for AI Marketing Video Production.
+video-create-orchestrator: Autonomous Smart & Self-Learning Pipeline Orchestrator for AI Marketing Video Production.
 
 Lifecycle:
 0. analyze   (/video-analyze)               -> Local video, batch folder, or URL (--url via yt-dlp) -> blueprint.json
 1. plan      (/ai-video-prompt-generator)   -> prompts.md + structured prompts.json + starter video_config.json + pipeline_state.json
 2. generate  (Google Flow Browser / Higgs)  -> flow_browser_job.json (Omni 1.2 Flash) OR Higgsfield CLI (cost check + create/wait)
-3. ingest    (Auto Clip Intake)             -> Maps downloaded .mp4/.mov files to part1.mp4, part2.mp4... + check-raw
-4. check-raw (FFprobe Verification)         -> Validates 8-10s duration, 9:16 orientation, audio streams
+3. ingest    (Auto Clip Intake)             -> Maps new downloads to the next empty part slots (ingest_log.json) + check-raw
+4. check-raw (FFprobe Verification)         -> Blocks planned parts that are non-9:16 (display rotation aware), silent or missing (exit 2)
 5. assemble  (/video-edit or /hyperframes)  -> Multi-engine post-production (UniversalViralEngine v6.5 / HyperFrames / Hybrid / 3D Diorama)
 6. audit     (/video-virality-predictor)    -> Composite virality gate (>= 90/100) + 40-point script auto-audit + report persistence
 7. next/run  (Autonomous State Controller)  -> Detects exact next step, runs closed-loop auto-refine, & asks user ONLY for missing inputs
@@ -19,6 +19,7 @@ import sys
 import json
 import time
 import base64
+import hashlib
 import shutil
 import argparse
 import subprocess
@@ -26,6 +27,7 @@ import urllib.request
 import urllib.error
 from pathlib import Path
 from datetime import datetime
+from typing import Optional
 
 # Path references
 SCRIPT_DIR = Path(__file__).parent.resolve()
@@ -54,6 +56,7 @@ from self_learning import (
     trim_leading_dead_air,
     trim_leading_dead_air_audio,
 )
+import likeness_consent
 
 ORCHESTRATOR_ROOT = SCRIPT_DIR.parent
 SKILLS_ROOT = ORCHESTRATOR_ROOT.parent
@@ -67,6 +70,9 @@ PROJECTS_DIR = WORKSPACE_ROOT / "projects" if (WORKSPACE_ROOT / "projects").exis
 VIDEOS_TO_EDIT_DIR = PROJECTS_DIR  # Backward-compatible alias
 OUTPUTS_DIR = VIDEO_EDIT_DIR / "outputs"
 REFERENCE_VIDEOS_DIR = WORKSPACE_ROOT / "reference-videos"
+# Y12: the raw SFX and music files are not in git; assets/audio/audio_assets.lock.json pins them by SHA-256.
+AUDIO_LIBRARY_ROOT = WORKSPACE_ROOT / "assets" / "audio"
+AUDIO_FETCH_COMMAND = "python3 scripts/fetch_audio_assets.py fetch"
 
 PRODUCT_TYPE_ALIASES = {
     "saas": "saas_web",
@@ -88,6 +94,10 @@ PRODUCT_TYPE_ALIASES = {
     "education": "education_course",
     "course": "education_course",
 }
+
+# Single source for the orchestrator version; must match `version:` in ../SKILL.md (checked by
+# scripts/check_docs_cli_sync.py).
+ORCHESTRATOR_VERSION = "4.4.0"
 
 DEFAULT_FLOW_MODEL = "Omni 1.2 Flash"
 FALLBACK_FLOW_MODEL = "Veo 3.1 - Lite"
@@ -118,9 +128,29 @@ def resolve_target_dir(dir_arg) -> Path:
     legacy_path = VIDEO_EDIT_DIR / "videos-to-be-edited" / p
     if legacy_path.exists():
         return legacy_path.resolve()
-    if (WORKSPACE_ROOT / p).parent.exists():
-        return (WORKSPACE_ROOT / p).resolve()
+    workspace_path = (WORKSPACE_ROOT / p).resolve()
+    if workspace_path.parent.exists():
+        return workspace_path
+    # A new `projects/<brand>/<video>` path (the documented form) is already workspace-relative:
+    # do not nest it again as projects/projects/<brand>/<video>.
+    try:
+        workspace_path.relative_to(PROJECTS_DIR.resolve())
+        return workspace_path
+    except ValueError:
+        pass
     return (PROJECTS_DIR / p).resolve()
+
+
+def resolve_input_file(path_arg) -> Path:
+    """Resolves a file argument (e.g. verify-part --clip/--ref): absolute, cwd-relative, then workspace-relative."""
+    p = Path(path_arg).expanduser()
+    if p.is_absolute():
+        return p.resolve()
+    if (Path.cwd() / p).exists():
+        return (Path.cwd() / p).resolve()
+    if (WORKSPACE_ROOT / p).exists():
+        return (WORKSPACE_ROOT / p).resolve()
+    return (Path.cwd() / p).resolve()
 
 
 def rel_display(path: Path) -> str:
@@ -153,11 +183,30 @@ def find_higgsfield_bin():
     return None
 
 
+def _stream_rotation(stream: dict) -> int:
+    """Display rotation of a video stream in degrees (0/90/180/270): the "Display Matrix" side data
+    (`rotation`), else the legacy `rotate` tag."""
+    if not stream:
+        return 0
+    for side_data in stream.get("side_data_list") or []:
+        if isinstance(side_data, dict) and side_data.get("rotation") not in (None, ""):
+            try:
+                return int(round(float(side_data["rotation"]))) % 360
+            except (TypeError, ValueError):
+                pass
+    try:
+        return int(round(float((stream.get("tags") or {}).get("rotate") or 0))) % 360
+    except (TypeError, ValueError):
+        return 0
+
+
 def probe_file(file_path: Path):
     """Uses ffprobe to inspect video duration, resolution and streams."""
     cmd = [
         "ffprobe", "-v", "error",
-        "-show_entries", "format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate",
+        "-show_entries",
+        "format=duration,size:stream=codec_type,codec_name,width,height,r_frame_rate"
+        ":stream_tags=rotate:stream_side_data=rotation",
         "-of", "json", str(file_path),
     ]
     code, stdout, stderr = run_cmd(cmd)
@@ -170,11 +219,19 @@ def probe_file(file_path: Path):
         streams = data.get("streams", [])
         v_stream = next((s for s in streams if s.get("codec_type") == "video"), {})
         a_stream = next((s for s in streams if s.get("codec_type") == "audio"), None)
+        width = int(v_stream.get("width", 0)) if v_stream else 0
+        height = int(v_stream.get("height", 0)) if v_stream else 0
+        rotation = _stream_rotation(v_stream)
+        # Phones store portrait video as landscape-coded frames plus a 90/270 degree display rotation.
+        turned = rotation % 180 == 90
         return {
             "duration": dur,
             "size_bytes": size,
-            "width": int(v_stream.get("width", 0)) if v_stream else 0,
-            "height": int(v_stream.get("height", 0)) if v_stream else 0,
+            "width": width,
+            "height": height,
+            "rotation": rotation,
+            "display_width": height if turned else width,
+            "display_height": width if turned else height,
             "has_audio": a_stream is not None,
             "video_codec": v_stream.get("codec_name", "unknown"),
         }
@@ -198,6 +255,15 @@ def save_json(path: Path, data: dict):
         json.dump(data, f, indent=2, ensure_ascii=False)
 
 
+def screen_source_name(cfg: dict) -> str:
+    """File name of the pip_facecam / split_vertical screen recording kept in the project folder ("" if none)."""
+    framing = cfg.get("framing") if isinstance(cfg.get("framing"), dict) else {}
+    src = framing.get("screen_source")
+    if not src or not isinstance(src, str) or Path(src).is_absolute():
+        return ""
+    return Path(src).name
+
+
 def list_raw_clips(project_dir: Path):
     if not project_dir.exists():
         return []
@@ -211,6 +277,9 @@ def list_raw_clips(project_dir: Path):
     rec = state.get("rendered_output")
     if rec:
         excluded_names.add(Path(rec).name)
+    screen_source = screen_source_name(cfg)
+    if screen_source:
+        excluded_names.add(screen_source)
     clips = [
         f for f in project_dir.iterdir()
         if f.is_file()
@@ -357,6 +426,29 @@ def _project_visual_preset(manifest: dict = None, config: dict = None) -> str:
     ).strip()
 
 
+def _brand_accusative(name: str) -> str:
+    """'Rafta' -> "Rafta'yı" via the prompt generator's Turkish suffix helper (fallback: plain name)."""
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("_prompt_gen_suffix_mod", str(PROMPT_GEN_SCRIPT))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.tr_accusative(name)
+    except Exception:
+        return str(name or "")
+
+
+def _truncate_words(text: str, limit: int) -> str:
+    """Shortens on-screen copy at a word boundary (never mid-word) and marks the cut with an ellipsis."""
+    txt = " ".join(str(text or "").split())
+    if len(txt) <= limit:
+        return txt
+    head = txt[: max(1, limit - 1)]
+    if " " in head:
+        head = head.rsplit(" ", 1)[0]
+    return head.rstrip(" ,;:-") + "…"
+
+
 def create_starter_video_config(
     target_dir: Path,
     brand_name: str,
@@ -393,7 +485,7 @@ def create_starter_video_config(
         "brand": {
             "name": brand_name,
             "color": brand_color,
-            "tagline": value_prop[:64],
+            "tagline": _truncate_words(value_prop, 64),
             "pill": "AKTİF",
         },
         "creator_mode": bool(creator_mode),
@@ -401,8 +493,8 @@ def create_starter_video_config(
         "badges": {"enabled": not creator_mode},
         "cta": {
             "enabled": not creator_mode,
-            "title": f"{brand_name}'ı Hemen Dene",
-            "subtitle": value_prop[:60],
+            "title": f"{_brand_accusative(brand_name)} Hemen Dene",
+            "subtitle": _truncate_words(value_prop, 60),
         },
         "subtitles": {
             "enabled": True,
@@ -455,6 +547,285 @@ def create_starter_video_config(
     return cfg_path
 
 
+def _consent_command(project_dir: Path) -> str:
+    return likeness_consent.consent_command_hint(rel_display(project_dir))
+
+
+def _likeness_gate(project_dir: Path, manifest: dict, scope: str, parts=None):
+    """SEC-8 likeness consent gate (mirrors the voice-clone consent in video-edit/tools/voiceover.py).
+
+    Returns None when the run sends no face / look / personal avatar to a third-party service, or when a
+    valid consent record covers `scope`. Otherwise returns a NEEDS_USER_INPUT payload. The agent shows the
+    consent sentence to the user and records consent only after the user explicitly agrees in chat."""
+    inputs = likeness_consent.likeness_inputs(manifest, parts)
+    if not inputs:
+        return None
+    consent = likeness_consent.check_consent(project_dir, scope)
+    if consent["valid"]:
+        return None
+    return {
+        "status": "NEEDS_USER_INPUT",
+        "missing_consent": "likeness_consent",
+        "consent_scope": scope,
+        "consent_status": consent["status"],
+        "consent_reason": consent["reason_tr"],
+        "consent_path": consent["path"],
+        "likeness_inputs": inputs,
+        "consent_sentence": likeness_consent.consent_sentence("self"),
+        "consent_command": _consent_command(project_dir),
+        "message": (
+            "Gerçek bir kişinin yüzü/görünümü (scene_ref, referans görsel, Flow ingredient veya @Me avatarı) üçüncü "
+            "taraf bir yapay zekâ hizmetine yüklenecek. Önce kullanıcıdan açık onay alın: onay cümlesini gösterin, "
+            "kullanıcı sohbette kabul ederse `consent_command` komutunu çalıştırın. Başka biri görünüyorsa "
+            "`--subject-type third_party --evidence <imzalı_onay> --expires YYYY-AA-GG`, kurgusal/AI karakter ise "
+            "`--subject-type synthetic` kullanın."
+        ),
+    }
+
+
+def audio_library_status(audio_root: Optional[Path] = None) -> dict:
+    """Which pinned SFX/music files are missing on disk (Y12: they are fetched, not cloned).
+
+    The engines skip a missing sound without an error, so a fresh clone would render videos without SFX
+    and music. This check compares existence and size with the lock (fast); for the SHA-256 check run
+    `scripts/fetch_audio_assets.py verify`. Without a lock file (e.g. a portable skill copy) it reports
+    `checked: False`.
+    """
+    root = Path(audio_root) if audio_root else AUDIO_LIBRARY_ROOT
+    lock = load_json_safe(root / "audio_assets.lock.json")
+    files = lock.get("files") if isinstance(lock, dict) else None
+    if not isinstance(files, list):
+        return {"checked": False, "root": rel_display(root), "pinned": 0, "missing": []}
+    missing = []
+    for entry in files:
+        rel = entry.get("path") if isinstance(entry, dict) else None
+        if not isinstance(rel, str) or not rel or rel.startswith("/") or ".." in Path(rel).parts:
+            continue
+        path = root / rel
+        size = entry.get("size")
+        if not path.is_file() or (isinstance(size, int) and path.stat().st_size != size):
+            missing.append(rel)
+    status = {"checked": True, "root": rel_display(root), "pinned": len(files), "missing": missing}
+    if missing:
+        status["fix_command"] = AUDIO_FETCH_COMMAND
+    return status
+
+
+def tighten_gaps_in_effect(cfg_data: dict, cli_flag: bool) -> bool:
+    """Whether the viral engine already compresses gaps: video_config.json `tighten_gaps` wins over the CLI flag."""
+    if cfg_data:
+        return bool(cfg_data.get("tighten_gaps", False))
+    return bool(cli_flag)
+
+
+EBU_R128_TARGET_LUFS = -14.0
+EBU_R128_TRUE_PEAK = -1.5
+DEAD_AIR_ONSET_THRESHOLD_SEC = 0.15
+# Remedies the `run` auto-refine loop can apply deterministically (see cmd_run).
+AUTO_REFINE_REMEDIES = ("trim_leading_dead_air", "enable_tighten_gaps", "enforce_ebur128")
+
+
+def ebur128_in_effect(cfg_data: dict, no_de_ai: bool = False) -> bool:
+    """Whether the viral engine already normalises to -14 LUFS / -1.5 dBTP (its defaults unless video_config.json overrides them)."""
+    if no_de_ai:
+        return False
+    audio = (cfg_data or {}).get("audio")
+    audio = audio if isinstance(audio, dict) else {}
+    try:
+        lufs = float(audio.get("target_lufs", EBU_R128_TARGET_LUFS))
+        peak = float(audio.get("true_peak", EBU_R128_TRUE_PEAK))
+    except (TypeError, ValueError):
+        return False
+    return abs(lufs - EBU_R128_TARGET_LUFS) < 0.05 and abs(peak - EBU_R128_TRUE_PEAK) < 0.05
+
+
+def auto_refine_skip_reason(
+    action: str,
+    diag: dict,
+    cfg_data: dict,
+    *,
+    tighten_gaps_flag: bool = False,
+    no_de_ai: bool = False,
+    hyperframes_only: bool = False,
+) -> Optional[tuple]:
+    """Why an auto-refine remedy would not change the render, or None when applying it is worthwhile.
+
+    Returns ``("in_effect", message)`` when the remedy's effect is already in force, so re-rendering with it
+    would only repeat the same output, or ``("not_applicable", message)`` when it cannot act on this project.
+    """
+    if action == "enable_tighten_gaps":
+        if hyperframes_only:
+            # Pure HyperFrames compositions ignore video_config.json tighten_gaps; shifting the WAV timing without
+            # re-syncing dialogue_timings.json would break subtitle/lip-sync alignment.
+            return ("not_applicable", "saf HyperFrames kompozisyonu tighten_gaps ayarını kullanmaz")
+        if tighten_gaps_in_effect(cfg_data, tighten_gaps_flag):
+            return ("in_effect", "tighten_gaps zaten etkin")
+    elif action == "enforce_ebur128":
+        if ebur128_in_effect(cfg_data, no_de_ai):
+            return ("in_effect", f"ses zaten {EBU_R128_TARGET_LUFS:g} LUFS / {EBU_R128_TRUE_PEAK:g} dBTP hedefine normalize ediliyor")
+    elif action == "trim_leading_dead_air":
+        try:
+            onset = float((diag or {}).get("value") or 0.0)
+        except (TypeError, ValueError):
+            onset = 0.0
+        if onset <= DEAD_AIR_ONSET_THRESHOLD_SEC:
+            return ("in_effect", f"konuşma başlangıcı zaten {DEAD_AIR_ONSET_THRESHOLD_SEC:g}s içinde ({onset:.3f}s)")
+    return None
+
+
+def auto_refine_remedy_plan(
+    diagnostics: list,
+    cfg_data: dict,
+    *,
+    tighten_gaps_flag: bool = False,
+    no_de_ai: bool = False,
+    hyperframes_only: bool = False,
+) -> dict:
+    """Split the auto-fixable diagnostics into remedies worth a re-render and remedies that would be no-ops."""
+    plan = {"effective": [], "in_effect": [], "not_applicable": [], "messages": {}}
+    seen = set()
+    for diag in diagnostics or []:
+        if not isinstance(diag, dict) or not diag.get("auto_fixable"):
+            continue
+        action = diag.get("action")
+        if action not in AUTO_REFINE_REMEDIES or action in seen:
+            continue
+        seen.add(action)
+        skip = auto_refine_skip_reason(
+            action, diag, cfg_data,
+            tighten_gaps_flag=tighten_gaps_flag, no_de_ai=no_de_ai, hyperframes_only=hyperframes_only,
+        )
+        if skip is None:
+            plan["effective"].append(action)
+        else:
+            plan[skip[0]].append(action)
+            plan["messages"][action] = skip[1]
+    return plan
+
+
+def audio_library_warning(status: dict) -> Optional[dict]:
+    """A `warnings` entry for `next`, or None when the audio library is complete."""
+    if not status.get("missing"):
+        return None
+    return {
+        "key": "audio_library",
+        "message": (
+            f"Ses kütüphanesi eksik: kilit dosyasındaki {status['pinned']} dosyanın {len(status['missing'])} tanesi "
+            f"{status['root']} altında yok ya da boyutu farklı. Ham SFX/müzik dosyaları git'te tutulmuyor; "
+            "bunlar olmadan kurgu SFX ve müzik olmadan, hata vermeden devam eder."
+        ),
+        "fix_command": status.get("fix_command", AUDIO_FETCH_COMMAND),
+    }
+
+
+# Fallback only; the status from video-edit/core/overlay_renderer.py carries the real command.
+CHROMIUM_FIX_COMMAND = "cd video-edit && uv run playwright install chromium"
+_OVERLAY_CHROMIUM_STATUS = None
+
+
+def overlay_chromium_status() -> dict:
+    """Can the editing environment launch Playwright's Chromium (subtitles, hook, cards, cover)?
+
+    Runs `chromium_status()` from video-edit/core/overlay_renderer.py with the interpreter `assemble` uses
+    (video-edit/.venv if present), because its Playwright version decides which Chromium build is needed.
+    Cached for this process. Without video-edit/ (e.g. a portable skill copy) it reports `checked: False`.
+    """
+    global _OVERLAY_CHROMIUM_STATUS
+    if _OVERLAY_CHROMIUM_STATUS is not None:
+        return _OVERLAY_CHROMIUM_STATUS
+    status = {"checked": False, "ok": None}
+    if (VIDEO_EDIT_DIR / "core" / "overlay_renderer.py").is_file():
+        python_bin = VIDEO_EDIT_DIR / ".venv/bin/python"
+        if not python_bin.exists():
+            python_bin = Path(sys.executable)
+        snippet = "import json; from core.overlay_renderer import chromium_status; print(json.dumps(chromium_status()))"
+        try:
+            proc = subprocess.run(
+                [str(python_bin), "-c", snippet], cwd=str(VIDEO_EDIT_DIR),
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=90,
+            )
+            lines = proc.stdout.strip().splitlines()
+            if proc.returncode == 0 and lines:
+                status = dict(json.loads(lines[-1]), checked=True)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            pass
+    _OVERLAY_CHROMIUM_STATUS = status
+    return status
+
+
+def overlay_chromium_warning(status: dict) -> Optional[dict]:
+    """A `warnings` entry for `next` when Playwright's Chromium cannot be launched, else None."""
+    if not status.get("checked") or status.get("ok"):
+        return None
+    fix_command = status.get("fix_command") or CHROMIUM_FIX_COMMAND
+    no_uv = status.get("fix_command_no_uv")
+    return {
+        "key": "playwright_chromium",
+        "message": (
+            f"Playwright Chromium başlatılamıyor ({status.get('error') or 'bilinmeyen hata'}). Altyazı, kanca, "
+            "rozet, CTA, kart ve kapak katmanları Chromium ile render edilir; `assemble` (viral_engine) Chromium "
+            "kurulmadan durur."
+            + (f" uv kullanmıyorsanız: `{no_uv}`." if no_uv else "")
+        ),
+        "fix_command": fix_command,
+    }
+
+
+RAW_CHECK_LOG_NAME = "raw_check.json"
+
+
+def _raw_clip_fingerprint(path: Path) -> dict:
+    st = path.stat()
+    return {"size": st.st_size, "mtime": round(st.st_mtime, 3)}
+
+
+def planned_part_names(project_dir: Path, manifest: dict, is_real_camera: bool) -> list:
+    """Clip files that are planned A-roll parts: the manifest's part targets, or partN.mp4 files when there
+    is no manifest. Real camera footage (raw_talk.*) is never a planned Flow part."""
+    if is_real_camera:
+        return []
+    if manifest.get("parts"):
+        return [part.get("target_file") or f"part{part.get('part_number', 0)}.mp4" for part in manifest["parts"]]
+    if not project_dir.is_dir():
+        return []
+    names = [f.name for f in project_dir.iterdir() if f.is_file() and re.fullmatch(r"part\d+\.mp4", f.name, re.I)]
+    return sorted(names, key=lambda n: int(re.sub(r"\D", "", n) or 0))
+
+
+def rejected_raw_parts(project_dir: Path, manifest: dict) -> list:
+    """[(manifest part or None, path, raw_check)] for planned parts whose last check-raw failed and whose file
+    is still the one that was checked (same size/mtime). Without a manifest the result lives in raw_check.json."""
+    if manifest.get("parts"):
+        checks = [
+            (part, project_dir / (part.get("target_file") or f"part{part.get('part_number', 0)}.mp4"), part.get("raw_check"))
+            for part in manifest["parts"]
+        ]
+    else:
+        log = load_json_safe(project_dir / RAW_CHECK_LOG_NAME).get("parts")
+        checks = [(None, project_dir / name, rc) for name, rc in sorted((log if isinstance(log, dict) else {}).items())]
+    rejected = []
+    for part, target, raw_check in checks:
+        if not isinstance(raw_check, dict) or raw_check.get("ok", True) or not target.is_file():
+            continue
+        if {k: raw_check.get(k) for k in ("size", "mtime")} != _raw_clip_fingerprint(target):
+            continue
+        rejected.append((part, target, raw_check))
+    return rejected
+
+
+def _regenerate_parts_command(project_dir: Path, manifest: dict, provider: str, parts=None) -> str:
+    """Command that starts regenerating rejected parts. With a manifest: the Flow job packet (or Higgsfield
+    dry-run) for the rejected and missing parts; without one there is nothing to plan, so: ingest the new clip."""
+    base = "python3 skills/video-create-orchestrator/scripts/orchestrate.py"
+    rel = rel_display(project_dir)
+    if not manifest.get("parts"):
+        return f"{base} ingest --dir {rel}"
+    parts_arg = f" --parts {','.join(str(p['part_number']) for p in parts)}" if parts else ""
+    if provider == "google_flow_browser":
+        return f"{base} generate --dir {rel} --provider google_flow_browser{parts_arg}"
+    return f"{base} generate --dir {rel} --provider higgsfield_cli --dry-run{parts_arg}"
+
+
 def inspect_project_state(project_dir: Path, min_virality_score: int = 90) -> dict:
     """Computes complete autonomous preflight state and exact missing user inputs."""
     project_dir = project_dir.resolve()
@@ -495,6 +866,10 @@ def inspect_project_state(project_dir: Path, min_virality_score: int = 90) -> di
                 missing_parts.append(target.name)
     else:
         present_parts = [c.name for c in raw_clips]
+
+    # Planned parts that failed the last check-raw and were not replaced since: regenerate + re-ingest them.
+    rejected = [] if (is_real_camera or not aroll_required) else rejected_raw_parts(project_dir, manifest)
+    rejected_names = [target.name for _, target, _ in rejected]
 
     # Detect ONLY truly missing user-provided assets/decisions
     missing_user_inputs = []
@@ -548,6 +923,31 @@ def inspect_project_state(project_dir: Path, min_virality_score: int = 90) -> di
             "ask_user": f"Çektiğin tek parça kamera videosunu `{rel_display(project_dir / 'raw_talk.mp4')}` olarak proje klasörüne bırak (AI Flow üretimi gerekmez).",
         })
 
+    # 4. SEC-8: a real person's face / look / personal avatar goes to a third-party generator only with consent
+    likeness_inputs = [] if is_real_camera else likeness_consent.likeness_inputs(manifest)
+    likeness_state: dict = {"required": bool(likeness_inputs), "inputs": likeness_inputs}
+    likeness_blocks_generation = False
+    if likeness_inputs:
+        for scope in likeness_consent.SCOPES:
+            res = likeness_consent.check_consent(project_dir, scope)
+            likeness_state[scope] = {"status": res["status"], "valid": res["valid"], "path": res["path"]}
+        likeness_state["consent_command"] = _consent_command(project_dir)
+        if aroll_required and (missing_parts or rejected_names) and not likeness_state["generation"]["valid"]:
+            likeness_blocks_generation = True
+            missing_user_inputs.append({
+                "key": "likeness_consent",
+                "reason": (
+                    "Üretimde gerçek kişi yüzü/görünümü kullanılıyor "
+                    f"({', '.join(likeness_inputs[:4])}) ve geçerli onay kaydı yok "
+                    f"({likeness_state['generation']['status']})."
+                ),
+                "ask_user": (
+                    "Referans görsellerdeki kişi sen misin ve yüzünün/görünümünün Google Flow / Higgsfield / Gemini'ye "
+                    "yüklenmesine onay veriyor musun? Başka biri ise imzalı onay belgesi ve geçerlilik tarihi gerekir; "
+                    "kurgusal/AI karakter ise bunu belirt."
+                ),
+            })
+
     # Recommended editing engine
     recommended_engine = manifest.get("editing", {}).get("recommended_engine") or edit_profile.get("engine", "viral_engine")
     if comp_dir is not None and recommended_engine == "viral_engine":
@@ -586,6 +986,15 @@ def inspect_project_state(project_dir: Path, min_virality_score: int = 90) -> di
             f"python3 skills/video-create-orchestrator/scripts/orchestrate.py next "
             f"--dir {rel_display(project_dir)}"
         )
+    elif likeness_blocks_generation:
+        stage = "NEEDS_USER_INPUT"
+        agent_action = "ask_user_for_likeness_consent"
+        next_command = _consent_command(project_dir)
+    elif rejected_names:
+        # A rejected part must be regenerated in Flow and ingested again (ingest refills the rejected slot).
+        stage = "READY_TO_GENERATE"
+        agent_action = "regenerate_rejected_parts"
+        next_command = _regenerate_parts_command(project_dir, manifest, provider)
     elif aroll_required and missing_parts:
         stage = "READY_TO_GENERATE"
         if provider == "google_flow_browser":
@@ -639,15 +1048,76 @@ def inspect_project_state(project_dir: Path, min_virality_score: int = 90) -> di
         )
     elif audit_score < min_virality_score:
         stage = "NEEDS_OPTIMIZATION"
-        agent_action = "optimize_and_reassemble"
-        next_command = (
-            f"python3 skills/video-create-orchestrator/scripts/orchestrate.py assemble "
-            f"--dir {rel_display(project_dir)} --tighten-gaps"
+        # Only recommend a re-render whose remedy is not already in force; repeating it would not move the score.
+        report_diagnostics = virality.get("diagnostic_codes") or extract_audit_diagnostic_codes(
+            virality, min_score=min_virality_score
         )
+        hyperframes_only = comp_dir is not None and (recommended_engine == "hyperframes" or not aroll_required)
+        remedy_plan = auto_refine_remedy_plan(report_diagnostics, config, hyperframes_only=hyperframes_only)
+        tighten_active = tighten_gaps_in_effect(config, False)
+        tighten_useful = (
+            "enable_tighten_gaps" in remedy_plan["effective"]
+            # No diagnosed remedy at all: keep the generic tighten-gaps pass unless it is already active.
+            or (not any(remedy_plan[k] for k in ("effective", "in_effect", "not_applicable"))
+                and not tighten_active and not hyperframes_only)
+        )
+        if tighten_useful:
+            agent_action = "optimize_and_reassemble"
+            next_command = (
+                f"python3 skills/video-create-orchestrator/scripts/orchestrate.py assemble "
+                f"--dir {rel_display(project_dir)} --tighten-gaps"
+            )
+        elif remedy_plan["effective"]:
+            # trim_leading_dead_air / enforce_ebur128 are applied by the `run` auto-refine loop.
+            agent_action = "auto_refine_and_reassemble"
+            next_command = (
+                f"python3 skills/video-create-orchestrator/scripts/orchestrate.py run "
+                f"--dir {rel_display(project_dir)} --edit-style {edit_style} --engine {recommended_engine}"
+            )
+        else:
+            agent_action = "manual_review_audit_diagnostics"
+            next_command = ""
+            if tighten_active and "enable_tighten_gaps" not in remedy_plan["in_effect"] + remedy_plan["not_applicable"]:
+                remedy_plan["in_effect"].append("enable_tighten_gaps")
+                remedy_plan["messages"]["enable_tighten_gaps"] = "tighten_gaps zaten etkin"
     else:
         stage = "COMPLETE"
         agent_action = "deliver_final_reel"
         next_command = ""
+
+    # Y12: warn (not block) when the fetched SFX/music library is incomplete
+    audio_library = audio_library_status()
+    # Playwright Chromium matters only for viral_engine's HTML overlays; HyperFrames / hybrid render with
+    # their own browser, so those projects are neither probed nor warned.
+    chromium_warning = (
+        overlay_chromium_warning(overlay_chromium_status()) if recommended_engine == "viral_engine" else None
+    )
+    warnings = [w for w in (audio_library_warning(audio_library), chromium_warning) if w]
+    if agent_action == "manual_review_audit_diagnostics":
+        skipped = remedy_plan["in_effect"] + remedy_plan["not_applicable"]
+        detail = "; ".join(f"{a}: {remedy_plan['messages'].get(a, '')}" for a in skipped) or "otomatik düzeltilebilir teşhis yok"
+        warnings.append({
+            "key": "auto_refine_remedies_in_effect",
+            "message": (
+                f"Virallik skoru {audit_score} < {min_virality_score}, ancak etkili bir otomatik düzeltme kalmadı ({detail}); "
+                "yeniden render aynı çıktıyı üretir ve skoru değiştirmez. virality_report.json içindeki "
+                "diagnostic_codes maddelerini elle inceleyin (kanca, kurgu temposu, kartlar) ve gerekeni düzeltip yeniden kurgulayın."
+            ),
+            "remedies_in_effect": remedy_plan["in_effect"],
+            "remedies_not_applicable": remedy_plan["not_applicable"],
+            "fix_command": f"cat {rel_display(virality_path)}",
+        })
+    # A part that failed the last check-raw (and was not replaced since) stops `run` before assembly.
+    for part, target, raw_check in rejected:
+        warnings.append({
+            "key": f"raw_check:{target.name}",
+            "message": (
+                f"{target.name} ham parça kontrolünden geçmedi: {' '.join(raw_check.get('issues') or [])} "
+                "Parçayı Flow'da yeniden üret, indir ve `ingest` ile içe aktar "
+                "(reddedilen dosya rejected/ klasörüne taşınır)."
+            ),
+            "fix_command": _regenerate_parts_command(project_dir, manifest, provider, [part] if part else None),
+        })
 
     state = {
         "schema_version": "4.0",
@@ -667,6 +1137,7 @@ def inspect_project_state(project_dir: Path, min_virality_score: int = 90) -> di
         "expected_parts": expected_parts,
         "present_parts": present_parts,
         "missing_parts": missing_parts,
+        "rejected_parts": rejected_names,
         "has_prompts_json": manifest_path.exists(),
         "has_video_config": config_path.exists(),
         "has_icon": (project_dir / "icon.png").exists(),
@@ -674,6 +1145,9 @@ def inspect_project_state(project_dir: Path, min_virality_score: int = 90) -> di
         "virality_score": audit_score,
         "min_virality_score": min_virality_score,
         "missing_user_inputs": missing_user_inputs,
+        "likeness_consent": likeness_state,
+        "audio_library": audio_library,
+        "warnings": warnings,
     }
 
     if project_dir.exists():
@@ -714,6 +1188,9 @@ def cmd_next(args):
     else:
         print("\n✅ Kullanıcıdan beklenen eksik dosya yok — ajan otonom devam edebilir.")
 
+    for warning in state.get("warnings", []):
+        print(f"\n⚠️ {warning['message']}\n   👉 {warning['fix_command']}")
+
     if state["next_command"]:
         print(f"\n👉 Sıradaki Komut:\n   {state['next_command']}")
     print("=" * 72)
@@ -723,7 +1200,7 @@ def cmd_next(args):
 def cmd_status(args):
     """Scans and reports the status of all video projects and pipeline assets."""
     print("=" * 70)
-    print("🎬 VIDEO CREATE ORCHESTRATOR v4.0 - PROJE DURUM RAPORU")
+    print(f"🎬 VIDEO CREATE ORCHESTRATOR v{ORCHESTRATOR_VERSION} - PROJE DURUM RAPORU")
     print("=" * 70)
 
     if not PROJECTS_DIR.exists():
@@ -732,7 +1209,7 @@ def cmd_status(args):
 
     projects = [
         p for p in PROJECTS_DIR.glob("**/*")
-        if p.is_dir() and (
+        if p.is_dir() and p.name != "rejected" and (
             any(p.glob("*.mp4"))
             or (p / "prompts.json").exists()
             or (p / "prompts.md").exists()
@@ -1028,6 +1505,26 @@ def cmd_plan(args):
     print(f"✅ Prompt paketi oluşturuldu : {rel_display(output_file)}")
     print(f"✅ Yapısal manifest          : {rel_display(manifest_file)}")
     print(f"✅ Kurgu manifesti           : {rel_display(cfg_path)}")
+    for warn in (manifest_loaded.get("project", {}) or {}).get("script_warnings", []) or []:
+        print(f"⚠️ [SENARYO] {warn}")
+    lint_bad = [
+        int(p.get("part_number", 0))
+        for p in manifest_loaded.get("parts", [])
+        if not (p.get("guardrail_lint") or {}).get("passed", True)
+    ]
+    if lint_bad:
+        print(
+            f"⚠️ [LINT] Part {', '.join(map(str, lint_bad))} Flow promptu guardrail lint'inden geçmiyor; "
+            f"`orchestrate.py lint --dir {rel_display(target_dir)}` ile inceleyin (generate bu durumda iş paketi hazırlamaz)."
+        )
+    likeness = state.get("likeness_consent") or {}
+    if likeness.get("required") and not (likeness.get("generation") or {}).get("valid"):
+        print(
+            "\n⚠️ Kişilik hakkı onayı (SEC-8): plan gerçek kişi yüzü/görünümü kullanıyor "
+            f"({', '.join(likeness['inputs'][:4])})."
+        )
+        print("   Üretimden önce kullanıcıya şu onay cümlesini gösterin; yalnızca kullanıcı açıkça kabul ederse kaydedin:")
+        print(f"   \"{likeness_consent.consent_sentence('self')}\"")
     print(f"\n👉 Sonraki Otonom Adım ({state['agent_action']}):")
     print(f"   {state['next_command']}")
     return 0
@@ -1117,13 +1614,15 @@ def cmd_generate(args):
     provider = args.provider if args.provider != "auto" else gen_cfg.get("default_provider", "google_flow_browser")
     part_filter = parse_part_filter(args.parts)
 
+    # A part rejected by check-raw is pending again: its file stays until `ingest` replaces it.
+    rejected_targets = {target for _, target, _ in rejected_raw_parts(target_dir, manifest)}
     pending_parts = []
     for part in manifest.get("parts", []):
         p_num = int(part["part_number"])
         if part_filter and p_num not in part_filter:
             continue
         target_file = target_dir / part.get("target_file", f"part{p_num}.mp4")
-        if target_file.exists() and not part_filter and not args.force:
+        if target_file.exists() and target_file not in rejected_targets and not part_filter and not args.force:
             continue
         pending_parts.append(part)
 
@@ -1155,7 +1654,58 @@ def cmd_generate(args):
                 print(f"   - {r}")
         return 2
 
+    # SEC-8: no face / look / personal avatar leaves the machine without a recorded likeness consent.
+    # Applies to the Flow job packet and to Higgsfield dry-runs alike (both upload the references).
+    likeness_gate = _likeness_gate(target_dir, manifest, "generation", pending_parts)
+    if likeness_gate:
+        likeness_gate["provider"] = provider
+        inspect_project_state(target_dir)
+        if args.json:
+            print(json.dumps(likeness_gate, indent=2, ensure_ascii=False))
+        else:
+            print("⚠️ Kişilik hakkı onayı eksik (SEC-8) — üretim durduruldu:")
+            print(f"   • Durum              : {likeness_gate['consent_status']} — {likeness_gate['consent_reason']}")
+            print(f"   • Kimlik girdileri   : {', '.join(likeness_gate['likeness_inputs'])}")
+            print(f"   • Onay cümlesi       : \"{likeness_gate['consent_sentence']}\"")
+            print("   Kullanıcı sohbette açıkça kabul ederse kaydet:")
+            print(f"   {likeness_gate['consent_command']}")
+        return 2
+
     if provider == "google_flow_browser":
+        # Guardrail gate: never hand a Flow job to the browser agent with prompts that fail the project's own lint.
+        lint_failures = []
+        gr_gate = load_guardrails()
+        for part in pending_parts:
+            res = lint_flow_prompt(part.get("google_flow_prompt", ""), has_scene_ref=bool(part.get("scene_ref")), guardrails=gr_gate)
+            if not res["passed"]:
+                lint_failures.append({
+                    "part_number": int(part["part_number"]),
+                    "violations": [f"[{v.get('rule_id')}] {v.get('message')}" for v in res["violations"]],
+                })
+        if lint_failures and not getattr(args, "allow_lint_violations", False):
+            rel_dir = rel_display(target_dir)
+            payload = {
+                "status": "LINT_FAILED",
+                "provider": provider,
+                "lint_failures": lint_failures,
+                "message": "Flow promptları guardrail lint'inden geçmiyor; iş paketi hazırlanmadı.",
+                "fix_command": f"python3 skills/video-create-orchestrator/scripts/orchestrate.py lint --dir {rel_dir} --fix",
+                "override_flag": "--allow-lint-violations",
+            }
+            if args.json:
+                print(json.dumps(payload, indent=2, ensure_ascii=False))
+            else:
+                print("⛔ Flow promptları guardrail lint'inden geçmiyor; iş paketi hazırlanmadı:")
+                for lf in lint_failures:
+                    for v in lf["violations"]:
+                        print(f"   • Part {lf['part_number']}: {v}")
+                print(f"   Düzeltmek için: {payload['fix_command']} (veya promptları elle düzeltin)")
+                print("   Bilerek devam etmek için: generate ... --allow-lint-violations")
+            return 2
+        if lint_failures and not args.json:
+            print("⚠️ --allow-lint-violations: lint ihlali olan promptlarla iş paketi hazırlanıyor "
+                  f"(Part {', '.join(str(lf['part_number']) for lf in lint_failures)}).")
+
         flow_cfg = gen_cfg.get("google_flow", {})
         model = args.model or flow_cfg.get("model") or DEFAULT_FLOW_MODEL
         target_url = getattr(args, "flow_url", None) or flow_cfg.get("url") or "https://flow.google.com"
@@ -1339,6 +1889,17 @@ def cmd_generate(args):
     return 0
 
 
+INGEST_LEDGER_NAME = "ingest_log.json"
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
 def cmd_ingest(args):
     """Automatically maps downloaded video files into part1.mp4, part2.mp4... and runs check-raw."""
     target_dir = resolve_target_dir(args.dir)
@@ -1370,43 +1931,115 @@ def cmd_ingest(args):
         print("❌ İçe aktarılacak uygun .mp4/.mov dosyası bulunamadı.")
         return 1
 
-    # Determine target slots
+    # Determine target slots. A part rejected by check-raw (file unchanged since) is an open slot again:
+    # the regenerated clip replaces it and the rejected file is kept under rejected/.
+    has_manifest_parts = bool(manifest.get("parts"))
+    rejected_targets = [] if args.overwrite else [t for _, t, _ in rejected_raw_parts(target_dir, manifest)]
     expected_slots = []
-    if manifest.get("parts"):
+    if has_manifest_parts:
         for part in manifest["parts"]:
             name = part.get("target_file", f"part{part['part_number']}.mp4")
-            if args.overwrite or not (target_dir / name).exists():
-                expected_slots.append((part, target_dir / name))
-    else:
+            dst = target_dir / name
+            if args.overwrite or not dst.exists() or dst in rejected_targets:
+                expected_slots.append((part, dst))
+        if not expected_slots:
+            print("ℹ️ Tüm hedef parça yuvaları zaten dolu (üzerine yazmak için `--overwrite` kullanın).")
+            return 0
+
+    # Part-by-part Flow intake runs `ingest` once per downloaded clip against the same folder: a source
+    # that was ingested before (ledger) or whose content already sits in a filled slot is never copied again.
+    ledger_path = target_dir / INGEST_LEDGER_NAME
+    ledger = load_json_safe(ledger_path)
+    entries = [] if args.overwrite else [e for e in ledger.get("entries", []) if isinstance(e, dict)]
+    known = [] if args.overwrite else sorted({
+        *(target_dir / (part.get("target_file") or f"part{part['part_number']}.mp4") for part in manifest.get("parts", [])),
+        *target_dir.glob("part*.mp4"),
+    })
+    known = [k for k in known if k.is_file()]
+    hashes: dict = {}
+
+    def sha(path: Path) -> str:
+        if path not in hashes:
+            hashes[path] = _sha256_file(path)
+        return hashes[path]
+
+    new_candidates, skipped = [], []
+    for src in candidates:
+        st = src.stat()
+        seen = any(
+            e.get("size") == st.st_size
+            and (
+                (e.get("source") == str(src) and e.get("mtime") == round(st.st_mtime, 3))
+                or e.get("sha256") == sha(src)
+            )
+            for e in entries
+        ) or any(
+            k.stat().st_size == st.st_size and sha(k) == sha(src)
+            for k in known + new_candidates
+        )
+        (skipped if seen else new_candidates).append(src)
+
+    for src in skipped:
+        print(f"ℹ️ Zaten içe aktarılmış, atlandı: {src.name}")
+    if not new_candidates:
+        if not has_manifest_parts:
+            # Without a plan there is no "next part" to wait for: every found clip already sits in a slot.
+            print("ℹ️ İçe aktarılacak yeni klip yok; bulunan dosyalar zaten partN yuvalarında (yuvalar dolu).")
+            return 0
+        print("❌ İçe aktarılacak yeni klip yok: bulunan dosyalar daha önce içe aktarılmış. "
+              "Sıradaki parçayı indirdikten sonra tekrar çalıştır.")
+        return 1
+
+    if not has_manifest_parts:
+        # Slots only for the new clips: rejected partN files first, then the next free partN numbers.
+        expected_slots = [(None, t) for t in rejected_targets][:len(new_candidates)]
         idx = 1
-        while len(expected_slots) < len(candidates):
+        while len(expected_slots) < len(new_candidates):
             slot = target_dir / f"part{idx}.mp4"
             if args.overwrite or not slot.exists():
                 expected_slots.append((None, slot))
             idx += 1
 
-    if not expected_slots:
-        print("ℹ️ Tüm hedef parça yuvaları zaten dolu (üzerine yazmak için `--overwrite` kullanın).")
-        return 0
+    if args.overwrite:
+        overwritten = {str(dst) for _, dst in expected_slots[:len(new_candidates)]}
+        entries = [e for e in ledger.get("entries", []) if isinstance(e, dict) and e.get("target") not in overwritten]
 
     ingested = []
-    for src, (part_obj, dst) in zip(candidates, expected_slots):
+    for src, (part_obj, dst) in zip(new_candidates, expected_slots):
+        st = src.stat()
+        entry = {
+            "source": str(src),
+            "size": st.st_size,
+            "mtime": round(st.st_mtime, 3),
+            "sha256": sha(src),
+            "target": str(dst),
+            "mode": "move" if args.move else "copy",
+            "ingested_at": datetime.now().isoformat(timespec="seconds"),
+        }
+        if dst in rejected_targets and dst.exists():
+            keep = target_dir / "rejected" / f"{dst.stem}_{datetime.now().strftime('%Y%m%d-%H%M%S')}{dst.suffix}"
+            keep.parent.mkdir(parents=True, exist_ok=True)
+            shutil.move(str(dst), str(keep))
+            print(f"🗂️ Reddedilen parça kenara alındı: {dst.name}  ➔  {rel_display(keep)}")
         if args.move:
             shutil.move(str(src), str(dst))
         else:
             shutil.copy2(str(src), str(dst))
+        entries.append(entry)
         if part_obj is not None:
             part_obj["status"] = "generated"
+            part_obj.pop("raw_check", None)
         ingested.append((src.name, dst.name))
         print(f"📥 İçe aktarıldı: {src.name}  ➔  {rel_display(dst)}")
 
+    save_json(ledger_path, {"schema_version": 1, "entries": entries})
     if manifest:
         save_json(manifest_path, manifest)
 
     inspect_project_state(target_dir)
 
     if not args.skip_check:
-        check_ns = argparse.Namespace(dir=str(target_dir), json=False)
+        check_ns = argparse.Namespace(dir=str(target_dir), json=False, allow_missing_parts=True)
         return cmd_check_raw(check_ns)
     return 0
 
@@ -1669,14 +2302,47 @@ def cmd_verify_part(args):
     Blocks advancing to Part N+1 (exit code 2) with explicit root-cause diagnosis & remediation
     whenever room details, layout mirroring, or audio pacing fail!
     """
-    clip_path = Path(args.clip).expanduser().resolve()
-    ref_path = Path(args.ref).expanduser().resolve()
+    clip_path = resolve_input_file(args.clip)
+    ref_path = resolve_input_file(args.ref)
     if not clip_path.exists():
         print(f"❌ Klip bulunamadı: {clip_path}")
         return 1
     if not ref_path.exists():
         print(f"❌ Referans fotoğraf bulunamadı: {ref_path}")
         return 1
+
+    # SEC-8: Gemini Vision uploads the reference photo and clip frames (a person's face) to Google.
+    # `--vision on` without a likeness consent stops here; `auto` falls back to the local OpenCV checks.
+    vision_mode = getattr(args, "vision", "auto") or "auto"
+    consent_dir = resolve_target_dir(Path(args.dir).expanduser()) if getattr(args, "dir", None) else clip_path.parent
+    vision_consent = None
+    if vision_mode in ("auto", "on"):
+        vision_consent = likeness_consent.check_consent(consent_dir, "vision_verify")
+        if not vision_consent["valid"] and vision_mode == "on":
+            payload = {
+                "status": "NEEDS_USER_INPUT",
+                "clip": str(clip_path),
+                "reference": str(ref_path),
+                "passed": False,
+                "block_next_part": True,
+                "missing_consent": "likeness_consent",
+                "consent_scope": "vision_verify",
+                "consent_status": vision_consent["status"],
+                "consent_reason": vision_consent["reason_tr"],
+                "consent_sentence": likeness_consent.consent_sentence("self"),
+                "consent_command": _consent_command(consent_dir),
+                "message": (
+                    "`--vision on` referans fotoğrafı ve klip karelerini Gemini'ye yükler; önce kişilik hakkı onayı gerekir. "
+                    "Onay yoksa `--vision off` ile yalnızca yerel OpenCV denetimi çalışır."
+                ),
+            }
+            if getattr(args, "json", False):
+                print(json.dumps(payload, indent=2, ensure_ascii=False))
+            else:
+                print(f"⚠️ {payload['message']}")
+                print(f"   • Durum: {payload['consent_status']} — {payload['consent_reason']}")
+                print(f"   • Kullanıcı açıkça kabul ederse: {payload['consent_command']}")
+            return 2
 
     info = probe_file(clip_path)
     if not info:
@@ -1860,14 +2526,21 @@ def cmd_verify_part(args):
         )
 
     # Direct Gemini Vision Multimodal Character & Hallucination Comparison (Ref Photo vs Clip Frames)
-    vision_mode = getattr(args, "vision", "auto") or "auto"
     vision_model = getattr(args, "vision_model", "gemini-3.8-flash") or "gemini-3.8-flash"
     min_char_score = float(getattr(args, "min_character", 70.0) or 70.0)
     gemini_vision = {"enabled": False, "status": "DISABLED"}
     if vision_mode in ("auto", "on"):
-        gemini_vision = _run_gemini_vision_hallucination_audit(
-            ref_bgr, frames, camera_lock=camera_lock, model=vision_model
-        )
+        if vision_consent is not None and not vision_consent["valid"]:
+            gemini_vision = {
+                "enabled": False,
+                "status": "SKIPPED_NO_LIKENESS_CONSENT",
+                "consent_status": vision_consent["status"],
+                "reason_tr": "Kişilik hakkı onayı yok; Gemini'ye görüntü yüklenmedi, yalnızca yerel OpenCV denetimi çalıştı.",
+            }
+        else:
+            gemini_vision = _run_gemini_vision_hallucination_audit(
+                ref_bgr, frames, camera_lock=camera_lock, model=vision_model
+            )
 
     fidelity_score = bg_fidelity_score
     if gemini_vision.get("status") == "ANALYZED":
@@ -2033,6 +2706,11 @@ def cmd_verify_part(args):
         "bg_fidelity_score": bg_fidelity_score,
         "min_fidelity": effective_pass_floor,
         "gemini_vision_audit": gemini_vision,
+        "likeness_consent": {
+            "scope": "vision_verify",
+            "status": vision_consent["status"] if vision_consent else "NOT_REQUIRED_VISION_OFF",
+            "path": vision_consent["path"] if vision_consent else None,
+        },
         "metrics": {
             "bg_lab_corr": avg_bg_lab,
             "bg_delta_e": avg_bg_delta_e,
@@ -2134,8 +2812,78 @@ def cmd_verify_part(args):
     return 0 if passed else 2
 
 
+def raw_clip_issues(info: Optional[dict], is_real_camera: bool):
+    """Problems (Turkish) and non-blocking warnings for one raw clip's ffprobe info.
+
+    Orientation uses the display size: a phone clip stored as landscape-coded frames plus a 90/270 degree
+    display rotation is vertical."""
+    if not info:
+        return ["Dosya okunamadı (ffprobe başarısız; bozuk veya yarım inmiş olabilir)."], []
+    issues, warnings = [], []
+    w = info.get("display_width", info["width"])
+    h = info.get("display_height", info["height"])
+    dur = info["duration"]
+    if not w or not h:
+        issues.append("Video akışı yok.")
+    elif h <= w:
+        rot = f", döndürme {info.get('rotation')}°" if info.get("rotation") else ""
+        issues.append(
+            f"Dikey değil ({w}x{h}{rot}); Reels için 9:16 dikey klip gerekir "
+            "(Flow'da 9:16 seçip yeniden üret). Yatay klip kurguda siyah bantlı kalır."
+        )
+    if not info["has_audio"]:
+        issues.append("Ses kanalı yok; klibi sesli üret/indir (sessiz klip konuşma kurgusunu bozar).")
+    if is_real_camera:
+        if dur < 5.0:
+            warnings.append(f"Süre {dur:.1f}s; gerçek kamera çekimi için çok kısa (en az 5s).")
+    elif not (5.8 <= dur <= 10.5):
+        warnings.append(f"Süre {dur:.1f}s; hedef 8-10s (kurgu motoru yine de işleyebilir).")
+    return issues, warnings
+
+
+def _raw_check_item(path: Path, role: str, is_real_camera: bool) -> dict:
+    """One check-raw row. Only role "part" (a planned A-roll part) can block; camera footage gets warnings,
+    a screen recording and any other file in the folder are reported as info."""
+    info = probe_file(path)
+    issues, warnings = raw_clip_issues(info, is_real_camera and role == "camera")
+    duration_ok = not warnings
+    notes = []
+    if role == "camera":
+        warnings = issues + warnings
+        issues = []
+    elif role == "screen_source":
+        notes = ["Ekran kaydı (framing.screen_source); dikey/ses kontrolü uygulanmaz."]
+        if not info:
+            warnings = issues
+        issues = []
+    elif role == "extra":
+        notes = ["Planlanan bir parça değil; yalnızca bilgi amaçlı denetlendi."] + issues + warnings
+        issues, warnings = [], []
+    item = {"file": path.name, "role": role, "blocking": role == "part", "ok": not issues,
+            "issues": issues, "warnings": warnings, "notes": notes}
+    if not info:
+        item["error"] = "ffprobe_failed"
+        return item
+    w = info.get("display_width", info["width"])
+    h = info.get("display_height", info["height"])
+    item.update({
+        "duration": round(info["duration"], 2),
+        "width": w,
+        "height": h,
+        "rotation": info.get("rotation", 0),
+        "has_audio": info["has_audio"],
+        "is_vertical": bool(w and h > w),
+        "is_duration_ok": duration_ok,
+    })
+    return item
+
+
 def cmd_check_raw(args):
-    """Verifies that all video parts in directory satisfy 8-10s Gemini Omni constraints."""
+    """Verifies the raw parts before assembly.
+
+    Only planned parts (the manifest's part targets, or partN.mp4 files without a manifest) can block (exit 2):
+    not 9:16 vertical after display rotation, no audio stream, unreadable, or missing. Duration outside 8-10s is
+    a warning. Real camera footage (raw_talk.*) only gets warnings; the screen recording and other files are info."""
     target_dir = resolve_target_dir(args.dir)
     disp_target = rel_display(target_dir)
 
@@ -2152,72 +2900,86 @@ def cmd_check_raw(args):
     manifest = load_json_safe(manifest_path) if manifest_path.exists() else {}
     config = load_json_safe(target_dir / "video_config.json")
     is_real_camera = _is_real_camera_mode(manifest, config)
+    planned = set(planned_part_names(target_dir, manifest, is_real_camera))
 
     report_items = []
-    all_passed = True
-    total_duration = 0.0
-
     for f in mp4_files:
-        info = probe_file(f)
-        if not info:
-            report_items.append({"file": f.name, "ok": False, "error": "ffprobe_failed"})
-            all_passed = False
-            continue
-        dur = info["duration"]
-        total_duration += dur
-        is_dur_ok = (dur >= 5.0) if is_real_camera else (5.8 <= dur <= 10.5)
-        is_dim_ok = (info["height"] >= info["width"])
-        if not is_dur_ok:
-            all_passed = False
-        report_items.append({
-            "file": f.name,
-            "duration": round(dur, 2),
-            "width": info["width"],
-            "height": info["height"],
-            "has_audio": info["has_audio"],
-            "is_vertical": is_dim_ok,
-            "is_duration_ok": is_dur_ok,
-            "ok": is_dur_ok and info["has_audio"],
-        })
+        role = "part" if f.name in planned else ("camera" if is_real_camera else "extra")
+        report_items.append(_raw_check_item(f, role, is_real_camera))
+    screen_source = screen_source_name(config)
+    if screen_source and (target_dir / screen_source).is_file():
+        report_items.append(_raw_check_item(target_dir / screen_source, "screen_source", is_real_camera))
+    total_duration = sum(it.get("duration", 0.0) for it in report_items if it["role"] != "screen_source")
 
-    # Update manifest verification statuses if present
-    if manifest_path.exists():
-        item_map = {it["file"]: it for it in report_items}
-        for part in manifest.get("parts", []):
+    # Persist the verdict of each planned part. A failing clip is marked "rejected" together with the file's
+    # size/mtime, so `next` asks for a regeneration until the clip is replaced (manifest, else raw_check.json).
+    part_items = {it["file"]: it for it in report_items if it["role"] == "part"}
+    verdicts = {
+        name: {"ok": it["ok"], "issues": it["issues"], **_raw_clip_fingerprint(target_dir / name)}
+        for name, it in part_items.items()
+    }
+    if manifest.get("parts"):
+        for part in manifest["parts"]:
             tf = part.get("target_file", f"part{part['part_number']}.mp4")
-            if tf in item_map:
-                part["status"] = "verified" if item_map[tf].get("ok") else "generated"
+            if tf in verdicts:
+                part["status"] = "verified" if verdicts[tf]["ok"] else "rejected"
+                part["raw_check"] = verdicts[tf]
         save_json(manifest_path, manifest)
+    elif verdicts or (target_dir / RAW_CHECK_LOG_NAME).exists():
+        save_json(target_dir / RAW_CHECK_LOG_NAME, {"schema_version": 1, "parts": verdicts})
 
-    inspect_project_state(target_dir)
+    state = inspect_project_state(target_dir)
+    # Same rule as `run`: a planned part may be missing only when a HyperFrames composition carries the video.
+    missing_parts = [] if state.get("has_hyperframes_composition") else list(state.get("missing_parts") or [])
+    if is_real_camera:
+        missing_parts = []
+    clips_ok = all(it["ok"] for it in report_items)
+    all_passed = clips_ok and not missing_parts
+    rejected = [it["file"] for it in report_items if not it["ok"]]
+    # `ingest` checks one Flow clip per turn: parts still to come are pending there, not a failure.
+    pending_ok = bool(getattr(args, "allow_missing_parts", False))
+    passed_rc = 0 if (all_passed or (pending_ok and clips_ok)) else 2
+    fix_command = state.get("next_command") if rejected else ""
 
     if getattr(args, "json", False):
         print(json.dumps({
             "project_dir": disp_target,
             "source_mode": "real_camera" if is_real_camera else "ai_clips",
             "all_passed": all_passed,
+            "has_warnings": any(it["warnings"] for it in report_items),
             "total_duration": round(total_duration, 2),
+            "planned_parts": sorted(planned),
+            "missing_parts": missing_parts,
+            "rejected_parts": rejected,
+            "fix_command": fix_command,
             "clips": report_items,
         }, indent=2, ensure_ascii=False))
-        return 0
+        return passed_rc
 
     print(f"\n🔍 [Aşama 2/3] Ham Video Parçaları Doğrulanıyor: {disp_target}")
     print(f"Bulunan dosya sayısı: {len(mp4_files)} | Mod: {'real_camera (Tek Çekim/Uzun Kamera)' if is_real_camera else 'ai_clips (Omni 8-10s)'}")
     print("-" * 78)
     hdr_col = "Tek Çekim / Kamera" if is_real_camera else "Omni 1.2 / 8-10s"
-    print(f"{'Dosya Adı':<16} | {'Süre (sn)':<10} | {'Çözünürlük':<12} | {'Ses':<8} | {hdr_col}")
+    print(f"{'Dosya':<16} | {'Süre (sn)':<10} | {'Çözünürlük':<12} | {'Ses':<8} | {hdr_col}")
     print("-" * 78)
     for it in report_items:
         if it.get("error"):
-            print(f"{it['file']:<16} | {'HATA':<10} | {'-':<12} | {'-':<8} | ❌ Okunamadı")
+            status = "❌ HATA (ffprobe okunamadı)" if it["blocking"] else "ℹ️ BİLGİ (ffprobe okunamadı)"
+            print(f"{it['file']:<16} | {'-':<10} | {'-':<12} | {'-':<8} | {status}")
             continue
         dim = f"{it['width']}x{it['height']}"
         has_audio = "Var" if it["has_audio"] else "YOK"
-        if is_real_camera:
-            dur_status = "🟢 UYGUN (Gerçek Kamera)" if it["is_duration_ok"] else f"⚠️ {it['duration']:.1f}s (çok kısa)"
+        if not it["ok"]:
+            dur_status = "❌ UYGUN DEĞİL"
+        elif it["role"] in ("extra", "screen_source"):
+            dur_status = "ℹ️ BİLGİ (ekran kaydı)" if it["role"] == "screen_source" else "ℹ️ BİLGİ (planlı parça değil)"
+        elif is_real_camera:
+            dur_status = "🟢 UYGUN (Gerçek Kamera)" if not it["warnings"] else "⚠️ UYARI (Gerçek Kamera)"
         else:
             dur_status = "🟢 UYGUN" if it["is_duration_ok"] else f"⚠️ {it['duration']:.1f}s (hedef 8-10s)"
         print(f"{it['file']:<16} | {it['duration']:<10.2f} | {dim:<12} | {has_audio:<8} | {dur_status}")
+    for name in missing_parts:
+        print(f"{name:<16} | {'-':<10} | {'-':<12} | {'-':<8} | {'⏳ BEKLENİYOR' if pending_ok else '❌ EKSİK'}")
     print("-" * 78)
     print(f"Toplam Süre: {total_duration:.2f} saniye (Tahmini kurgu sonrası: {total_duration * 0.95:.1f}s)")
 
@@ -2226,13 +2988,39 @@ def cmd_check_raw(args):
     else:
         print("ℹ️ icon.png bulunamadı (kurgu motoru dinamik rozet veya logosuz mod kullanacak).")
 
+    for it in report_items:
+        for warning in it["warnings"]:
+            print(f"   ⚠️ {it['file']}: {warning}")
+        for note in it["notes"]:
+            print(f"   ℹ️ {it['file']}: {note}")
+
     if all_passed:
         ok_msg = "TÜM KAMERA KLİPLERİ HAZIR VE DOĞRULANDI!" if is_real_camera else "TÜM PARÇALAR OMNİ 1.2 FLASH / VEO KISITLARINI KARŞILIYOR!"
         print(f"\n🎉 {ok_msg}")
         print(f"👉 Sonraki Adım: python3 skills/video-create-orchestrator/scripts/orchestrate.py run --dir {disp_target}")
+        return 0
+
+    if pending_ok and clips_ok:
+        print(f"\n✅ İçe aktarılan parçalar uygun. Bekleyen parçalar: {', '.join(missing_parts)}")
+        print("👉 Sıradaki parçayı Flow'da üretip indirdikten sonra aynı `ingest` komutunu tekrar çalıştır.")
+        return 0
+
+    print("\n⛔ HAM PARÇA KONTROLÜ BAŞARISIZ — bu parçalarla kurgu başlatılmaz:")
+    for it in report_items:
+        for issue in it["issues"]:
+            print(f"   ❌ {it['file']}: {issue}")
+    for name in missing_parts:
+        print(f"   ❌ {name}: Planlanan parça eksik; Flow'da üretip `ingest` ile içe aktar.")
+    if rejected:
+        print(
+            f"👉 Reddedilen parçaları ({', '.join(rejected)}) Flow'da yeniden üret, indir ve `ingest` ile içe aktar; "
+            "ingest reddedilen dosyayı rejected/ klasörüne taşıyıp yerine yenisini koyar."
+        )
+        if fix_command:
+            print(f"   {fix_command}")
     else:
-        print("\n⚠️ Bazı parçalar süre sınırının dışında veya yatay formatta; kurgu motoru yine de otomatik ölçekleyip işleyebilir.")
-    return 0
+        print(f"👉 Eksik parçaları üretip `ingest` ile içe aktar: {state.get('next_command') or ''}".rstrip())
+    return 2
 
 
 def parse_virality_score(stdout: str):
@@ -2420,6 +3208,10 @@ def cmd_assemble(args):
         edit_profile = get_edit_style_profile(edit_style)
     else:
         edit_style, edit_profile = infer_project_edit_style(target_dir, manifest, config)
+
+    audio_warning = audio_library_warning(audio_library_status())
+    if audio_warning:
+        print(f"⚠️ {audio_warning['message']}\n   👉 {audio_warning['fix_command']}")
 
     comp_dir = find_hyperframes_comp_dir(target_dir)
     if engine == "auto":
@@ -2612,6 +3404,7 @@ def cmd_run(args):
     if aroll_required and state["present_parts"]:
         rc = cmd_check_raw(argparse.Namespace(dir=str(target_dir), json=False))
         if rc != 0:
+            print("⛔ Otonom koşu durduruldu: ham parça kontrolü geçmedi, kurgu başlatılmadı.")
             return rc
 
     # 2. assemble
@@ -2694,6 +3487,8 @@ def cmd_run(args):
         diagnostics = vrep.get("diagnostic_codes") or extract_audit_diagnostic_codes(vrep, min_score=args.min_score)
         fixable = [d for d in diagnostics if d.get("auto_fixable")]
         round_actions = []
+        skipped_actions = []
+        not_applicable_actions = []
 
         cfg_path = target_dir / "video_config.json"
         cfg_data = load_json_safe(cfg_path)
@@ -2701,43 +3496,60 @@ def cmd_run(args):
 
         for diag in fixable:
             act = diag.get("action")
-            if act == "trim_leading_dead_air" and "trim_leading_dead_air" not in applied_action_history:
-                p1_clip = target_dir / "part1.mp4"
+            if act not in AUTO_REFINE_REMEDIES or act in applied_action_history:
+                continue
+            skip = auto_refine_skip_reason(
+                act, diag, cfg_data,
+                tighten_gaps_flag=bool(assemble_ns.tighten_gaps),
+                no_de_ai=bool(getattr(assemble_ns, "no_de_ai", False)),
+                hyperframes_only=is_hyperframes_only,
+            )
+            if skip is not None:
+                # Re-rendering with a remedy whose effect is already in force only repeats the same render.
+                kind, reason = skip
+                applied_action_history.add(act)
+                (skipped_actions if kind == "in_effect" else not_applicable_actions).append(act)
+                print(f"ℹ️ [Auto-Refine Tur {round_idx}] {act} atlandı: {reason}; yeniden render skoru değiştirmez.")
+                continue
+            if act == "trim_leading_dead_air":
                 onset_val = float(diag.get("value") or 0.0)
-                if p1_clip.exists() and onset_val > 0.15:
+                p1_clip = target_dir / "part1.mp4"
+                trim_res = None
+                if p1_clip.exists():
                     trim_res = trim_leading_dead_air(p1_clip, onset_val, fps=30, backup=True)
-                    if trim_res.get("trimmed"):
-                        applied_action_history.add("trim_leading_dead_air")
-                        round_actions.append(f"trim_leading_dead_air({trim_res['trimmed_sec']}s)")
-                elif onset_val > 0.15:
+                    trim_label = "trim_leading_dead_air({sec}s)"
+                else:
                     hf_audio = discover_hyperframes_master_audio(target_dir)
                     if hf_audio is not None:
                         trim_res = trim_leading_dead_air_audio(hf_audio, onset_val, fps=30, backup=True)
-                        if trim_res.get("trimmed"):
-                            applied_action_history.add("trim_leading_dead_air")
-                            round_actions.append(f"trim_leading_dead_air_audio({hf_audio.name}:{trim_res['trimmed_sec']}s)")
-            elif act == "enable_tighten_gaps" and "enable_tighten_gaps" not in applied_action_history:
-                if is_hyperframes_only:
-                    # Pure HyperFrames compositions ignore video_config.json tighten_gaps and shifting internal WAV timing
-                    # without re-syncing dialogue_timings.json would break subtitle/lip-sync alignment.
-                    continue
+                        trim_label = f"trim_leading_dead_air_audio({hf_audio.name}:{{sec}}s)"
+                applied_action_history.add(act)
+                if trim_res and trim_res.get("trimmed"):
+                    round_actions.append(trim_label.format(sec=trim_res["trimmed_sec"]))
+                else:
+                    reason = (trim_res or {}).get("reason", "part1.mp4 veya ana ses dosyası bulunamadı")
+                    kind_list = skipped_actions if reason == "onset_already_clean" else not_applicable_actions
+                    kind_list.append(act)
+                    print(f"ℹ️ [Auto-Refine Tur {round_idx}] {act} atlandı: {reason}.")
+            elif act == "enable_tighten_gaps":
                 assemble_ns.tighten_gaps = True
                 if cfg_data:
                     cfg_data["tighten_gaps"] = True
                     cfg_data["silence_gap_threshold_ms"] = 360
                     cfg_dirty = True
-                applied_action_history.add("enable_tighten_gaps")
+                applied_action_history.add(act)
                 round_actions.append("enable_tighten_gaps(360ms)")
-            elif act == "enforce_ebur128" and "enforce_ebur128" not in applied_action_history:
+            elif act == "enforce_ebur128":
                 assemble_ns.no_de_ai = False
                 if cfg_data:
-                    cfg_data.setdefault("audio", {})["target_lufs"] = -14.0
-                    cfg_data.setdefault("audio", {})["true_peak"] = -1.5
+                    cfg_data.setdefault("audio", {})["target_lufs"] = EBU_R128_TARGET_LUFS
+                    cfg_data.setdefault("audio", {})["true_peak"] = EBU_R128_TRUE_PEAK
                     cfg_dirty = True
-                applied_action_history.add("enforce_ebur128")
+                applied_action_history.add(act)
                 round_actions.append("enforce_ebur128(-14LUFS)")
 
         if not round_actions:
+            no_effective_remedy = bool(skipped_actions or not_applicable_actions)
             record_run_event(
                 "auto_refine",
                 project_dir=target_dir,
@@ -2750,9 +3562,18 @@ def cmd_run(args):
                     "passed_after": False,
                     "status": "manual_review_required",
                     "error_codes": [d["code"] for d in diagnostics],
+                    "skipped_actions_already_in_effect": skipped_actions,
+                    "skipped_actions_not_applicable": not_applicable_actions,
                 },
             )
-            print(f"ℹ️ [Auto-Refine Tur {round_idx}] Kalan sorunlar deterministik otomatik düzeltme dışı ({', '.join(d['code'] for d in diagnostics) or 'yok'}).")
+            if no_effective_remedy:
+                print(
+                    f"🛑 [Auto-Refine Tur {round_idx}] Etkili otomatik düzeltme kalmadı "
+                    f"(zaten etkin: {', '.join(skipped_actions) or 'yok'}; uygulanamaz: {', '.join(not_applicable_actions) or 'yok'}); "
+                    "döngü yeniden render yapmadan durduruldu. virality_report.json teşhislerini elle inceleyin."
+                )
+            else:
+                print(f"ℹ️ [Auto-Refine Tur {round_idx}] Kalan sorunlar deterministik otomatik düzeltme dışı ({', '.join(d['code'] for d in diagnostics) or 'yok'}).")
             break
 
         if cfg_dirty and cfg_data:
@@ -2865,17 +3686,37 @@ def cmd_lint(args):
             lint_res = lint_flow_prompt(p.get("google_flow_prompt", ""), has_scene_ref=has_ref, guardrails=gr)
             fix_info = None
             if args.fix and (not lint_res["clean"]):
+                findings = lint_res["violations"] + lint_res["warnings"]
                 codes = []
-                if any("policy" in v.get("rule_id", "") or "policy" in v.get("message", "") for v in lint_res["violations"] + lint_res["warnings"]):
+                if any("policy" in v.get("rule_id", "") or "policy" in v.get("message", "") for v in findings):
                     codes.append("POLICY_REJECTED")
-                if any("halluc" in v.get("rule_id", "") or "room" in v.get("rule_id", "") for v in lint_res["violations"] + lint_res["warnings"]):
+                if any("halluc" in v.get("rule_id", "") or "room" in v.get("rule_id", "") for v in findings):
                     codes.append("ROOM_DETAILS_OR_ITEMS_DRIFT")
-                fix_info = rewrite_prompt_for_retry(p, codes or ["ROOM_DETAILS_OR_ITEMS_DRIFT"], guardrails=gr)
-                if fix_info["changed"]:
-                    p["google_flow_prompt"] = fix_info["repaired_prompt"]
-                    p["guardrail_lint"] = fix_info["lint_after"]
-                    lint_res = fix_info["lint_after"]
-                    fixed_any = True
+                fixable = bool(codes) or any(
+                    v.get("rule_id") == "missing_required_clause"
+                    or "phonetic" in str(v.get("message", "")).lower()
+                    or "banned action phrase" in str(v.get("message", "")).lower()
+                    for v in findings
+                )
+                # Only repair what lint actually flagged (no blanket room-drift hardening: it lengthened prompts
+                # and contradicted their own zoom cues), and keep a repair only when it does not lint worse.
+                if fixable:
+                    fix_info = rewrite_prompt_for_retry(p, codes, guardrails=gr)
+                    after = fix_info["lint_after"]
+                    before_ids = {v.get("rule_id") for v in lint_res["violations"]}
+                    regressed = (
+                        any(v.get("rule_id") not in before_ids for v in after["violations"])
+                        or (lint_res["passed"] and not after["passed"])
+                        or after["score"] < lint_res["score"]
+                    )
+                    if regressed:
+                        fix_info["changed"] = False
+                        fix_info["rejected_as_regression"] = True
+                    if fix_info["changed"]:
+                        p["google_flow_prompt"] = fix_info["repaired_prompt"]
+                        p["guardrail_lint"] = after
+                        lint_res = after
+                        fixed_any = True
             if not lint_res["passed"]:
                 any_violation = True
             results.append({"part_number": p_num, "lint": lint_res, "fix": fix_info})
@@ -2908,6 +3749,8 @@ def cmd_lint(args):
                     print(f"      ❌ [{v.get('rule_id')}] {v.get('message')}")
                 for w in lr["warnings"]:
                     print(f"      ⚠️ [{w.get('rule_id')}] {w.get('message')}")
+            if any(w.get("rule_id") == "prompt_too_long" for r in results for w in r["lint"]["warnings"]):
+                print("   ℹ️ `--fix` uzun promptları kısaltmaz; kısa promptlar için `plan` komutunu yeniden çalıştırın veya promptu elle kısaltın.")
         return 0 if not any_violation else 2
 
     if args.prompt:
@@ -3132,11 +3975,12 @@ def cmd_telemetry(args):
 
 
 def cmd_analyze(args):
-    """Reverse engineering & video DNA extraction (local file, batch folder, or URL via yt-dlp)."""
-    script = SKILLS_ROOT / "video-analyze" / "scripts" / "deconstruct_video.py"
-    if not script.exists():
-        script = WORKSPACE_ROOT / "ai-video-create-skills" / "video-analyze" / "scripts" / "deconstruct_video.py"
+    """Structural analysis of a reference video (local file, batch folder, or URL via yt-dlp).
 
+    SEC-7: analyze the structure, do not copy the content. The blueprint stores metrics and a short hook
+    excerpt by default; `--keep-transcript` is for the user's own or licensed videos. Downloading from a
+    URL requires `--rights-confirmed` (the user owns the video or has permission to download it)."""
+    script = SKILLS_ROOT / "video-analyze" / "scripts" / "deconstruct_video.py"
     if not script.exists():
         print(f"❌ deconstruct_video.py bulunamadı: {script}")
         return 1
@@ -3145,6 +3989,14 @@ def cmd_analyze(args):
     url = getattr(args, "url", None)
 
     if url and not input_path:
+        if not getattr(args, "rights_confirmed", False):
+            print(
+                "⚠️ NEEDS_USER_INPUT (rights_confirmation): Platformdan video indirmek yalnızca videonun sahibiyseniz "
+                "veya indirme izniniz varsa uygundur. Kullanıcı bunu açıkça onaylarsa komutu `--rights-confirmed` ile "
+                "tekrarlayın; aksi halde kullanım hakkınız olan yerel bir video dosyasını `--input` ile verin. "
+                "Analiz yalnızca yapıyı çıkarır (kesim ritmi, tempo, kanca mekaniği); içerik kopyalanmaz."
+            )
+            return 2
         ytdlp = shutil.which("yt-dlp")
         if not ytdlp:
             print("⚠️ URL'den video indirmek için `yt-dlp` gerekli ancak sistemde kurulu değil.")
@@ -3173,6 +4025,12 @@ def cmd_analyze(args):
         cmd.extend(["--model", args.model])
     if getattr(args, "vision", None):
         cmd.extend(["--vision", args.vision])
+    if getattr(args, "keep_transcript", False):
+        cmd.append("--keep-transcript")
+    if url:
+        cmd.extend(["--source-url", url])
+        if getattr(args, "rights_confirmed", False):
+            cmd.append("--rights-confirmed")
 
     code, stdout, stderr = run_cmd(cmd)
     if stdout:
@@ -3182,17 +4040,123 @@ def cmd_analyze(args):
     return code
 
 
-def main():
+def _public_consent_result(res: dict) -> dict:
+    return {k: v for k, v in res.items() if k != "record"}
+
+
+def cmd_consent(args):
+    """SEC-8: records, shows or revokes the likeness consent of a project or brand folder.
+
+    Without --confirm it only prints the consent sentence (exit 2). The agent passes --confirm only after
+    the user has explicitly accepted that sentence in the chat."""
+    target_dir = resolve_target_dir(args.dir)
+    scopes = sorted(set(args.scope or likeness_consent.SCOPES))
+    as_json = getattr(args, "json", False)
+
+    def emit(payload: dict, lines) -> None:
+        if as_json:
+            print(json.dumps(payload, indent=2, ensure_ascii=False))
+        else:
+            for line in lines:
+                print(line)
+
+    if args.status:
+        manifest = load_json_safe(target_dir / "prompts.json")
+        checks = {s: _public_consent_result(likeness_consent.check_consent(target_dir, s)) for s in scopes}
+        all_valid = all(c["valid"] for c in checks.values())
+        payload = {
+            "status": "VALID" if all_valid else "NEEDS_USER_INPUT",
+            "project_dir": rel_display(target_dir),
+            "likeness_inputs": likeness_consent.likeness_inputs(manifest) if manifest else [],
+            "scopes": checks,
+        }
+        if not all_valid:
+            payload["consent_command"] = _consent_command(target_dir)
+        lines = [f"🪪 Kişilik hakkı onayı (SEC-8): {payload['project_dir']}"]
+        lines += [f"   • {s:<14}: {c['status']} — {c['reason_tr']}" for s, c in checks.items()]
+        if payload["likeness_inputs"]:
+            lines.append(f"   • Kimlik girdileri: {', '.join(payload['likeness_inputs'])}")
+        emit(payload, lines)
+        return 0 if all_valid else 2
+
+    if args.revoke:
+        try:
+            res = likeness_consent.revoke_consent(target_dir, reason=args.note)
+        except ValueError as exc:
+            print(f"❌ {exc}")
+            return 1
+        record_run_event("likeness_consent_revoked", project_dir=target_dir, payload={"path": res["path"]})
+        emit({"status": "REVOKED", "path": res["path"], "revoked_at": res["record"]["revoked_at"]},
+             [f"🛑 Onay geri çekildi: {res['path']}"])
+        return 0
+
+    if not (args.subject or "").strip():
+        print("❌ --subject gerekli (görünen kişinin adı ya da kurgusal karakterin adı).")
+        return 2
+    sentence = likeness_consent.consent_sentence(args.subject_type, args.subject)
+    if not args.confirm:
+        payload = {
+            "status": "NEEDS_USER_CONFIRMATION",
+            "subject": args.subject,
+            "subject_type": args.subject_type,
+            "scopes": scopes,
+            "consent_sentence": sentence,
+            "message": "Bu cümleyi kullanıcıya gösterin; yalnızca kullanıcı sohbette açıkça kabul ederse --confirm ile tekrar çalıştırın.",
+        }
+        emit(payload, [
+            "🪪 Onay cümlesi (kullanıcı açıkça kabul etmeden kayıt yapılmaz):",
+            f"   \"{sentence}\"",
+            f"   Kapsam: {', '.join(scopes)}",
+            "   Kullanıcı kabul ederse aynı komutu --confirm ile tekrar çalıştırın.",
+        ])
+        return 2
+    if not target_dir.is_dir():
+        print(f"❌ Klasör bulunamadı: {target_dir}")
+        return 1
+    try:
+        res = likeness_consent.record_consent(
+            target_dir,
+            subject=args.subject,
+            subject_type=args.subject_type,
+            scopes=scopes,
+            evidence=args.evidence or "",
+            expires=args.expires or "",
+            confirm=True,
+            note=args.note or "",
+        )
+    except ValueError as exc:
+        print(f"❌ {exc}")
+        return 1
+    rec = res["record"]
+    # Telemetry keeps the audit trail without the person's name.
+    record_run_event(
+        "likeness_consent_recorded",
+        project_dir=target_dir,
+        payload={"subject_type": rec["subject_type"], "scopes": rec["scopes"], "expires_at": rec["expires_at"],
+                 "has_evidence": bool(rec["evidence"])},
+    )
+    emit({"status": "RECORDED", "path": res["path"], "record": rec}, [
+        f"✅ Kişilik hakkı onayı kaydedildi: {res['path']}",
+        f"   • Kapsam: {', '.join(rec['scopes'])} | Tür: {rec['subject_type']} | Bitiş: {rec['expires_at'] or 'yok'}",
+        "   • Geri çekmek için: orchestrate.py consent --dir <klasör> --revoke",
+    ])
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Video Create Master Orchestrator v4.0 (Autonomous Multi-Part AI Video Pipeline)",
+        description=f"Video Create Master Orchestrator v{ORCHESTRATOR_VERSION} (Autonomous Multi-Part AI Video Pipeline)",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {ORCHESTRATOR_VERSION}")
     subparsers = parser.add_subparsers(dest="subcommand", help="Orkestratör Komutları")
 
     # 0. analyze
-    p_analyze = subparsers.add_parser("analyze", help="Referans videoyu (dosya, klasör veya URL) tersine mühendislikle deşip blueprint.json çıkar")
+    p_analyze = subparsers.add_parser("analyze", help="Referans videonun yapısını (kesim ritmi, tempo, kanca mekaniği) analiz edip blueprint.json çıkar; içerik kopyalanmaz")
     p_analyze.add_argument("--input", "-i", help="Analiz edilecek tekil video dosyası")
-    p_analyze.add_argument("--url", "-u", help="İndirilip analiz edilecek video bağlantısı (yt-dlp gerektirir)")
+    p_analyze.add_argument("--url", "-u", help="İndirilip analiz edilecek video bağlantısı (yt-dlp ve --rights-confirmed gerektirir)")
+    p_analyze.add_argument("--rights-confirmed", action="store_true", help="Kullanıcı videonun sahibi olduğunu veya indirme izni olduğunu açıkça onayladı (--url için zorunlu)")
+    p_analyze.add_argument("--keep-transcript", action="store_true", help="Tam transkripti sakla (yalnızca kendi veya lisanslı videolar için; varsayılan: yalnızca yapı metrikleri)")
     p_analyze.add_argument("--batch", "-b", help="Toplu analiz edilecek video klasörü (varsayılan: reference-videos/)")
     p_analyze.add_argument("--output", "-o", default="blueprints", help="Blueprint çıktı klasörü")
     p_analyze.add_argument("--model", "-m", default="base", help="Whisper model boyutu")
@@ -3261,6 +4225,7 @@ def main():
     p_gen.add_argument("--dry-run", action="store_true", default=True, help="Varsayılan güvenli mod (maliyet tahmini / iş paketi)")
     p_gen.add_argument("--execute", action="store_true", default=False, help="Onaylı üretim icrası (kredi harcar)")
     p_gen.add_argument("--force", action="store_true", default=False, help="Mevcut part*.mp4 dosyalarının üzerine yeniden üret")
+    p_gen.add_argument("--allow-lint-violations", action="store_true", default=False, help="Guardrail lint ihlali olan Flow promptlarıyla da iş paketi hazırla (varsayılan: reddet)")
     p_gen.add_argument("--json", action="store_true", help="JSON çıktısı")
     p_gen.set_defaults(func=cmd_generate)
 
@@ -3282,17 +4247,59 @@ def main():
     p_vpart.add_argument("--min-fidelity", type=float, default=None, help="Minimum oda/eşya tutarlılık skoru (varsayılan: flexible=72.0, strict=55.0)")
     p_vpart.add_argument("--min-lr-lab", type=float, default=0.72, help="Flexible modda minimum sol/sağ oda LAB korelasyonu (varsayılan: 0.72)")
     p_vpart.add_argument("--min-bg-ssim", type=float, default=0.42, help="Strict modda minimum arka plan SSIM eşiği")
-    p_vpart.add_argument("--min-bottom-ssim", type=float, default=0.38, help="Strict modda minimum alt-%30 masa SSIM eşiği")
+    p_vpart.add_argument("--min-bottom-ssim", type=float, default=0.38, help="Strict modda minimum alt-%%30 masa SSIM eşiği")
     p_vpart.add_argument("--min-hsv-corr", type=float, default=0.50, help="Her iki modda zorunlu minimum arka plan HSV renk/yüzey korelasyonu (varsayılan: 0.50)")
     p_vpart.add_argument("--vision", choices=["auto", "on", "off"], default="auto", help="Gemini multimodal model doğrudan referans karakter & halüsinasyon denetimi (varsayılan: auto)")
     p_vpart.add_argument("--vision-model", default="gemini-3.8-flash", help="Karşılaştırma yapacak Gemini modeli (varsayılan: gemini-3.8-flash)")
     p_vpart.add_argument("--min-character", type=float, default=70.0, help="Gemini Vision minimum karakter/yüz eşleşme skoru (varsayılan: 70.0)")
     p_vpart.add_argument("--source-mode", choices=["auto", "ai_clips", "real_camera"], default="auto", help="Klip kaynağı (real_camera uzun çekimlerde 8-10s Omni üst sınırını esnetir)")
+    p_vpart.add_argument("--dir", default=None, help="Kişilik hakkı onayının aranacağı proje klasörü (varsayılan: klibin klasörü)")
     p_vpart.add_argument("--json", action="store_true", help="JSON çıktısı")
     p_vpart.set_defaults(func=cmd_verify_part)
 
+    # 2e. consent (SEC-8 likeness consent gate)
+    p_consent = subparsers.add_parser(
+        "consent",
+        help="Gerçek kişi yüzü/görünümü için onay kaydı: göster (--status), kaydet (--confirm) veya geri çek (--revoke)",
+        description=(
+            "SEC-8: scene_ref, referans görsel, Flow ingredient veya @Me avatarı üçüncü taraf yapay zekâ hizmetine "
+            "yüklenmeden önce onay kaydı gerekir. --confirm yalnızca kullanıcı onay cümlesini sohbette açıkça "
+            "kabul ettikten sonra verilir. Kayıt <klasör>/consent/likeness.json dosyasına yazılır; proje klasöründen "
+            "iki üst klasöre kadar aranır (örn. projects/<marka>/ tüm videoları kapsar)."
+        ),
+    )
+    p_consent.add_argument("--dir", required=True, help="Proje veya marka klasörü")
+    p_consent.add_argument("--subject", default="", help="Görünen kişinin adı (synthetic için karakter adı)")
+    p_consent.add_argument("--subject-type", choices=list(likeness_consent.SUBJECT_TYPES), default="self",
+                           help="self: kişi sizsiniz; third_party: başka biri (--evidence ve --expires zorunlu); synthetic: gerçek kişi değil")
+    p_consent.add_argument("--scope", action="append", choices=list(likeness_consent.SCOPES), default=None,
+                           help="Onay kapsamı (birden fazla verilebilir; varsayılan: generation + vision_verify)")
+    p_consent.add_argument("--evidence", default="", help="İmzalı onay belgesi / onay kaydı dosyası (SHA-256 ile kayda geçer)")
+    p_consent.add_argument("--expires", default="", help="Onayın bitiş tarihi (YYYY-MM-DD)")
+    p_consent.add_argument("--note", default="", help="Serbest not (--revoke ile: geri çekme nedeni)")
+    p_consent.add_argument("--confirm", action="store_true", help="Kullanıcı onay cümlesini sohbette açıkça kabul etti")
+    p_consent.add_argument("--status", action="store_true", help="Onay durumunu göster (geçerliyse çıkış kodu 0, değilse 2)")
+    p_consent.add_argument("--revoke", action="store_true", help="Mevcut onayı geri çek")
+    p_consent.add_argument("--json", action="store_true", help="JSON çıktısı")
+    p_consent.set_defaults(func=cmd_consent)
+
     # 3. check-raw
-    p_check = subparsers.add_parser("check-raw", help="Ham video parçalarının 8-10s sınırını ve ses kanallarını denetle")
+    p_check = subparsers.add_parser(
+        "check-raw",
+        help=(
+            "Planlı ham parçaları denetle: dikey değil (ekran döndürmesi hesaba katılır), sessiz, okunamayan veya "
+            "eksik parça engeller (exit 2); 8-10s dışı süre uyarıdır; diğer dosyalar yalnızca bilgi"
+        ),
+        description=(
+            "Engelleyen kontroller yalnızca planlı parçalara uygulanır: prompts.json'daki part hedefleri, manifest "
+            "yoksa partN.mp4 dosyaları. Dikeylik ekran döndürmesine göre ölçülür (Display Matrix / rotate etiketi; "
+            "90/270° döndürülmüş yatay kodlu telefon klibi dikey sayılır). Dikey olmayan, ses kanalı olmayan, "
+            "okunamayan veya eksik planlı parça exit 2 verir; 8-10s dışı süre yalnızca uyarıdır. Reddedilen parça "
+            "prompts.json'da (manifest yoksa raw_check.json'da) işaretlenir ve `next` onu Flow'da yeniden üretip "
+            "`ingest` ile içe almayı önerir. real_camera çekimi (raw_talk.*) yalnızca uyarı alır; video_config "
+            "framing.screen_source ekran kaydı ve planlı olmayan diğer dosyalar bilgi olarak raporlanır."
+        ),
+    )
     p_check.add_argument("--dir", required=True, help="Ham parçaların bulunduğu klasör")
     p_check.add_argument("--json", action="store_true", help="JSON çıktısı")
     p_check.set_defaults(func=cmd_check_raw)
@@ -3425,12 +4432,15 @@ def main():
     p_tel.add_argument("--json", action="store_true", help="JSON çıktısı")
     p_tel.set_defaults(func=cmd_telemetry)
 
-    args = parser.parse_args()
+    return parser
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
     if not args.subcommand:
-        cmd_status(args)
-    else:
-        sys.exit(args.func(args) or 0)
+        return cmd_status(args) or 0
+    return args.func(args) or 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

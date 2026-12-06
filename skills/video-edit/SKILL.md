@@ -20,6 +20,8 @@ allowed-tools: Bash, view_file, write_to_file
 
 E-ticaret, mobil uygulama, SaaS, podcast, eğitim veya otomotiv fark etmeksizin; **Whisper Transkript Odaklı Semantik Kurgu (`SemanticDirector.plan_universal`)**, **Bağlamsal Geçiş Motoru (CRT Glitch / Light Leak / Clean Snap / Whip-Pan)**, **Çok Boyutlu Dairesel PIP ve Bölünmüş Ekran Çerçeveleme Motoru (`UniversalFramingEngine`)**, **-50ms İşitsel Pre-Roll & 48kHz Gerçek Stüdyo Foley Kütüphanesi**, **Dengeli Güvenli Alan Tipografisi (`wrap_text_balanced`)**, **EBU R128 (-14 LUFS) Yayın Standardı**, **Auto-VAD Sıfır Ölü Hava (<50ms)** ve **Çift Parçalı Akıllı Boşluk Sıkıştırma (`SmartGapCompressor`)** uygulayarak **90+ virallik skoru** garantiler.
 
+> **Kullanıcı profili:** `/video-create-goal` çalıştırıldıysa repo kökündeki git dışı `workspace/profile/active-editing-profile.md` dosyasını (ve `workspace/profile/workspace_profile.json`) önce oku; marka, dil ve CTA varsayılanları oradadır. Bu dosyalar kullanıcıya özeldir: içeriklerini `skills/` altına kopyalama.
+
 ---
 
 ## 🚫 MUTLAK MİMARİ KURAL: SIFIR HARDCODING (ZERO HARDCODING LAW)
@@ -54,7 +56,7 @@ E-ticaret, mobil uygulama, SaaS, podcast, eğitim veya otomotiv fark etmeksizin;
 
 ## 🏗️ Kurgu Formatları & Seçim Yönlendirmesi (`/video-edit-type-decide`)
 
-Bu skill kurgu motorunu (`UniversalViralEngine v6.5` / `HyperFrames` / `Hybrid`) uygular; **hangi edit tipinin ne olduğu, ne zaman seçileceği ve format-özel tasarım kuralları** artık tek hakikat kaynağı olarak [`/video-edit-type-decide`](../video-edit-type-decide/SKILL.md) altında tutulur (`references/edit_styles.json`). Kurguya başlamadan önce **yalnızca aktif `edit_style` dosyasına** bak:
+Bu skill kurgu motorunu (`UniversalViralEngine` / `HyperFrames` / `Hybrid`) uygular; **hangi edit tipinin ne olduğu, ne zaman seçileceği ve format-özel tasarım kuralları** artık tek hakikat kaynağı olarak [`/video-edit-type-decide`](../video-edit-type-decide/SKILL.md) altında tutulur (`references/edit_styles.json`). Kurguya başlamadan önce **yalnızca aktif `edit_style` dosyasına** bak:
 - `talking_head_hud` · `talking_head_pip` · `faceless_motion` · `hybrid_talking_head_motion` · `threejs_diorama` → [`../video-edit-type-decide/references/formats/`](../video-edit-type-decide/references/formats)
 
 ---

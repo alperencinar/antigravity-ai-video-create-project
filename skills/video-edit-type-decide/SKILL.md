@@ -20,7 +20,7 @@ allowed-tools: Bash, ask_question, read_file
 
 Bu skill, video konseyindeki **tüm edit tiplerinin tek resmi tanım, açık-küme keşif (`Open-Set Discovery`) ve karar merkezidir** ([references/edit_styles.json](references/edit_styles.json)). Diğer konsey skilleri (`video-create-orchestrator`, `video-script-architect`, `ai-video-prompt-generator`, `video-edit`) format detaylarını kopyalamaz; ihtiyaç duyduğunda yalnızca bu skile ve seçilen **tek formatın** referansına başvurur.
 
-> **`/video-create-goal` ile Farkı:** `/video-create-goal` kanal/hesap kurulumunu (`workspace_profile.json`) tek seferde yapar; **`/video-edit-type-decide`** ise *"Elimdeki bu video konusu, referans videonun `visual_dna`'sı ve eldeki materyaller için hangi edit tipi seçilmeli — yoksa katalogda olmayan yepyeni bir kurgu formatı mı keşfedildi?"* sorusunu yanıtlar ve kuralları verir.
+> **`/video-create-goal` ile Farkı:** `/video-create-goal` kanal/hesap kurulumunu (`workspace/profile/workspace_profile.json`) tek seferde yapar; **`/video-edit-type-decide`** ise *"Elimdeki bu video konusu, referans videonun `visual_dna`'sı ve eldeki materyaller için hangi edit tipi seçilmeli — yoksa katalogda olmayan yepyeni bir kurgu formatı mı keşfedildi?"* sorusunu yanıtlar ve kuralları verir.
 
 ---
 

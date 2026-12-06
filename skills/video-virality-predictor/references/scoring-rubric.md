@@ -1,6 +1,6 @@
 # Virality Scoring Rubric & Evaluation Framework (v2.8)
 
-Bu döküman, `video-virality-predictor` skilinin EBU R128 ses standartları, Farneback optik akış hareket enerjisi, Çok Modlu Sonsuz Döngü (Multi-Modal Loop: Optical SSIM + CTA-Masked Core + Acoustic Tail Ramp), 40 Noktalı Tutundurma Mühendisliği (Retention Engineering), Bayesian kalibrasyon (`calibrated_weights.json`) ve ByteDance APV algoritmik modellerine dayanan puanlama mantığını tanımlar.
+Bu döküman, `video-virality-predictor` skilinin EBU R128 ses standartları, Farneback optik akış hareket enerjisi, Çok Modlu Sonsuz Döngü (Multi-Modal Loop: Optical SSIM + CTA-Masked Core + Acoustic Tail Ramp), 40 Noktalı Tutundurma Mühendisliği (Retention Engineering), Bayesian kalibrasyon (`calibrated_weights.json`, gerçek yayın metrikleri girilene kadar pasif) ve ByteDance / Shorts APV kavramından esinlenen sezgisel (heuristic) puanlama mantığını tanımlar. Skorlar ve yüzdeler kalibre edilmiş tahmin değildir; elle belirlenmiş ağırlık ve çarpanlarla hesaplanır.
 
 ---
 
@@ -23,7 +23,7 @@ $$\text{Virality Score} = \lfloor (0.30 \times H) + (0.20 \times P) + (0.15 \tim
 
 ---
 
-## 2. Algoritmik Döngü ve APV Bonus Modeli (ByteDance & Shorts)
+## 2. Algoritmik Döngü ve APV Bonus Modeli (sezgisel; ByteDance & Shorts kavramından esinlenir)
 
 Videonun sonsuz döngü skoru ($L$) belirli eşikleri aştığında Ortalama İzlenme Yüzdesine (APV) otomatik algoritmik bonus çarpanı uygulanır:
 

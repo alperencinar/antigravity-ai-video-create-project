@@ -1,10 +1,17 @@
 #!/usr/bin/env python3
 """
 deconstruct_video.py
-Core Reverse-Engineering & Video DNA Extraction Engine for Google Antigravity.
-Deconstructs reference short-form videos into structured blueprints (MD + JSON)
-capturing timeline cuts, Whisper word cadence, audio SFX spikes, and generative prompts.
-Supports single-video extraction and batch meta-synthesis.
+Structural analysis engine for reference short-form videos (Google Antigravity `video-analyze`).
+Turns a reference video into a structural blueprint (MD + JSON): timeline cuts, speech cadence,
+audio SFX spikes, visual format DNA and part-by-part production targets. Supports single-video
+extraction and batch meta-synthesis.
+
+Content policy (SEC-7) — analyze the structure, do not copy the content:
+  * By default the blueprint stores metrics only (word counts, WPM, onset, cut rhythm) plus a short
+    hook excerpt. The creator's full transcript and per-shot dialogue are NOT written to disk.
+  * `--keep-transcript` stores the full transcript; use it only for your own or licensed videos.
+  * `--source-url` / `--rights-confirmed` record where a downloaded video came from and that the user
+    confirmed the right to download and analyze it (set by `orchestrate.py analyze --url`).
 """
 
 import os
@@ -35,6 +42,36 @@ try:
     import whisper
 except ImportError:
     whisper = None
+
+HOOK_EXCERPT_MAX_WORDS = 8
+STRUCTURE_PRINCIPLE = (
+    "Analyze the structure, do not copy the content: reuse timing, pacing, hook mechanics and visual grammar, "
+    "never the creator's script, face, voice, footage or music."
+)
+
+
+def build_content_policy(keep_transcript: bool = False, source_url: str = "", rights_confirmed: bool = False) -> dict:
+    """Describes what the blueprint stores and on which basis (written into blueprint.json)."""
+    return {
+        "mode": "full_transcript" if keep_transcript else "structure_only",
+        "principle": STRUCTURE_PRINCIPLE,
+        "transcript_stored": bool(keep_transcript),
+        "transcript_basis": (
+            "own_or_licensed_content (declared with --keep-transcript)" if keep_transcript else "not_stored"
+        ),
+        "hook_excerpt_max_words": HOOK_EXCERPT_MAX_WORDS,
+        "source_url": source_url or None,
+        "download_rights_confirmed": bool(rights_confirmed) if source_url else None,
+    }
+
+
+def hook_excerpt(transcript: dict, max_words: int = HOOK_EXCERPT_MAX_WORDS, window_sec: float = 3.0) -> str:
+    """First few words of the hook window: enough to name the hook archetype, too short to copy a script."""
+    words = [w["word"] for w in transcript.get("all_words", []) if float(w.get("start", 0.0)) < window_sec]
+    if not words:
+        words = (transcript.get("full_text") or "").split()
+    words = words[:max_words]
+    return " ".join(words).strip()
 
 
 def run_cmd(cmd, check=False):
@@ -649,9 +686,23 @@ def extract_visual_format_dna(
 # ==============================================================================
 # 6. BLUEPRINT COMPILER (MARKDOWN + JSON)
 # ==============================================================================
-def compile_blueprint(meta: dict, transcript: dict, shots: list, spikes: list, visual: dict, output_dir: Path, visual_dna: dict = None) -> tuple:
-    """Compiles the complete reverse-engineering forensic blueprint (blueprint.md & blueprint.json)."""
+def compile_blueprint(
+    meta: dict,
+    transcript: dict,
+    shots: list,
+    spikes: list,
+    visual: dict,
+    output_dir: Path,
+    visual_dna: dict | None = None,
+    keep_transcript: bool = False,
+    content_policy: dict | None = None,
+) -> tuple:
+    """Compiles the structural blueprint (blueprint.md & blueprint.json).
+
+    Without `keep_transcript` only speech metrics and a short hook excerpt are stored (SEC-7)."""
     output_dir.mkdir(parents=True, exist_ok=True)
+    policy = content_policy or build_content_policy(keep_transcript=keep_transcript)
+    keep_transcript = bool(policy.get("transcript_stored"))
 
     shot_details = []
     for shot in shots:
@@ -670,18 +721,21 @@ def compile_blueprint(meta: dict, transcript: dict, shots: list, spikes: list, v
             "CTA / Solution Outro" if s_end >= meta["duration"] - 3.5 else "Tension / Agitation Body"
         )
 
-        shot_details.append({
+        shot_entry = {
             "shot_index": shot["shot_index"],
             "time_range": f"{s_start:.2f}s - {s_end:.2f}s",
             "duration": shot["duration"],
             "shot_type": shot_type,
-            "spoken_text": text_in_shot,
             "word_count": len(words_in_shot),
+            "has_dialogue": bool(words_in_shot),
             "sfx_triggers": spikes_in_shot,
             "keyframe": f"frames/shot_{shot['shot_index']:02d}_t{s_start:.2f}s.jpg"
-        })
+        }
+        if keep_transcript:
+            shot_entry["spoken_text"] = text_in_shot
+        shot_details.append(shot_entry)
 
-    first_3s_words = " ".join([w["word"] for w in transcript.get("all_words", []) if w["start"] < 3.0])
+    hook_text = hook_excerpt(transcript)
     avg_shot_dur = round(float(np.mean([s["duration"] for s in shots])), 2) if (np and shots) else 2.5
     dur_sec = float(meta.get("duration") or 18.0)
     total_words = int(transcript.get("total_words") or 0)
@@ -732,15 +786,21 @@ def compile_blueprint(meta: dict, transcript: dict, shots: list, spikes: list, v
     )
     arc_pattern = "modern_story_arc" if (dur_sec >= 35.0 and len(shots) >= 6) else "short_cascading_hook"
 
+    speech_analysis = {
+        "total_words": transcript["total_words"],
+        "wpm": transcript["wpm"],
+        "speech_onset_latency": transcript["speech_onset_latency"],
+        "speech_offset_latency": round(meta["duration"] - transcript["last_word_end"], 2),
+        "hook_excerpt": hook_text,
+        "words_per_shot": [s["word_count"] for s in shot_details],
+    }
+    if keep_transcript:
+        speech_analysis["full_text"] = transcript["full_text"]
+
     blueprint_data = {
         "metadata": meta,
-        "speech_analysis": {
-            "total_words": transcript["total_words"],
-            "wpm": transcript["wpm"],
-            "speech_onset_latency": transcript["speech_onset_latency"],
-            "speech_offset_latency": round(meta["duration"] - transcript["last_word_end"], 2),
-            "full_text": transcript["full_text"]
-        },
+        "content_policy": policy,
+        "speech_analysis": speech_analysis,
         "kpi_metrics": {
             "shot_count": len(shots),
             "avg_shot_duration_sec": avg_shot_dur,
@@ -756,6 +816,8 @@ def compile_blueprint(meta: dict, transcript: dict, shots: list, spikes: list, v
         },
         "visual_dna": visual_dna or {},
         "shots": shot_details,
+        # Legacy key name kept for consumers (generate_prompt.py, adapt_concept.py, generate_script.py,
+        # decide_edit_style.py): it holds structural targets only, never the reference's words.
         "cloning_template": {
             "recommended_source_mode": recommended_source_mode,
             "recommended_ai_parts": recommended_ai_parts,
@@ -790,8 +852,9 @@ def compile_blueprint(meta: dict, transcript: dict, shots: list, spikes: list, v
     md_path = output_dir / "blueprint.md"
     md_content = f"""# 🧬 Video DNA Blueprint: `{meta['file_name']}`
 
-> **Autonomous Reverse-Engineering Forensic Blueprint generated by Google Antigravity (`video-analyze`).**  
-> *Persistent reference file for context-isolated video cloning, script adaptation, and zero-defect post-production.*
+> **Structural analysis blueprint generated by Google Antigravity (`video-analyze`).**  
+> *Persistent reference for pacing, hook mechanics and format decisions. {STRUCTURE_PRINCIPLE}*  
+> *Content policy: `{policy['mode']}`{' — full transcript stored for own/licensed content' if keep_transcript else ' — the full transcript is not stored'}.*
 
 ---
 
@@ -829,7 +892,7 @@ def compile_blueprint(meta: dict, transcript: dict, shots: list, spikes: list, v
 ## 🎯 2. The First 3 Seconds (Hook Anatomy)
 
 * **Hook Window:** `0.00s – 3.00s`
-* **First Spoken Words:** *"{first_3s_words or '(Visual Hook Only)'}"*
+* **Hook Excerpt (≤{HOOK_EXCERPT_MAX_WORDS} words, for archetype analysis only):** *"{hook_text or '(Visual Hook Only)'}"*
 * **Speech Onset:** `{transcript['speech_onset_latency']}s` after video start.
 * **Hook Archetype:** Visual Motion + Direct Conflict / High Pacing.
 * **Algorithmic Role:** Prevents swipe-away within YouTube Shorts VVSA and TikTok 3s retention window.
@@ -838,12 +901,16 @@ def compile_blueprint(meta: dict, transcript: dict, shots: list, spikes: list, v
 
 ## 🎬 3. Shot-by-Shot Timeline & EDL Matrix
 
-| Shot | Time Range | Dur | Type | Spoken Words / Voiceover | SFX Triggers | Keyframe |
+| Shot | Time Range | Dur | Type | Dialogue | SFX Triggers | Keyframe |
 | :---: | :---: | :---: | :--- | :--- | :--- | :---: |
 """
     for s in shot_details:
         sfx_str = ", ".join([f"{t:.2f}s" for t in s["sfx_triggers"]]) if s["sfx_triggers"] else "—"
-        md_content += f"| **{s['shot_index']}** | `{s['time_range']}` | `{s['duration']}s` | `{s['shot_type']}` | *\"{s['spoken_text']}\"* ({s['word_count']}w) | `{sfx_str}` | [`{Path(s['keyframe']).name}`]({s['keyframe']}) |\n"
+        if keep_transcript:
+            dialogue = f"*\"{s['spoken_text']}\"* ({s['word_count']}w)"
+        else:
+            dialogue = f"{s['word_count']} words" if s["has_dialogue"] else "— (B-roll / music)"
+        md_content += f"| **{s['shot_index']}** | `{s['time_range']}` | `{s['duration']}s` | `{s['shot_type']}` | {dialogue} | `{sfx_str}` | [`{Path(s['keyframe']).name}`]({s['keyframe']}) |\n"
 
     part_blocks_md = ""
     for pt in part_targets:
@@ -861,38 +928,57 @@ def compile_blueprint(meta: dict, transcript: dict, shots: list, spikes: list, v
             f"or `voiceover_tts` + HyperFrames `split_graphic_talking_head` overlays, OR generate `{recommended_ai_parts}` AI parts via `--parts {recommended_ai_parts}`.\n"
         )
 
-    md_content += f"""
----
-
-## 💬 4. Full Word-Level Audio Transcript
+    if keep_transcript:
+        speech_section = f"""## 💬 4. Full Transcript (own / licensed content)
 
 > *Total Word Count: **{transcript['total_words']} words** | Cadence: **{transcript['wpm']} WPM***
 
 ```text
 {transcript['full_text'] or '(No speech detected)'}
 ```
+"""
+    else:
+        words_per_shot = ", ".join(str(s["word_count"]) for s in shot_details) or "—"
+        speech_section = f"""## 💬 4. Speech Structure (transcript not stored)
 
+| Signal | Value |
+| :--- | :--- |
+| **Total words** | `{transcript['total_words']}` |
+| **Cadence** | `{transcript['wpm']} WPM` |
+| **Words in the first 4s** | `{hook_words_4s}` |
+| **Words per shot** | `{words_per_shot}` |
+| **CTA share (last 20%)** | `{cta_words_pct}%` |
+
+> The creator's script is not stored ({STRUCTURE_PRINCIPLE}) For a video you own or have licensed,
+> re-run with `--keep-transcript` to keep the full transcript.
+"""
+
+    md_content += f"""
 ---
 
-## 💡 5. Reverse-Engineered Prompt & Production Blueprint
+{speech_section}
+---
 
-Use this calibrated multi-part (`{recommended_ai_parts}` parts × 8–9.5s) or `real_camera` architecture to recreate this video:
+## 💡 5. Structural Production Blueprint
+
+Use this calibrated multi-part (`{recommended_ai_parts}` parts × 8–9.5s) or `real_camera` structure for an original video with your own script, footage and voice:
 
 {part_blocks_md}
 ---
 
-## 🔄 6. How to Reskin / Adapt for Your Product (Antigravity Prompt)
+## 🔄 6. How to Adapt the Structure for Your Product (Antigravity Prompt)
 
-To adapt this proven winning formula for a different product, prompt Antigravity:
+Reuse the structure (timing, pacing, hook mechanics), not the content. Prompt Antigravity:
 
 ```text
 @skills/video-analyze
-Adapt the blueprint in 'blueprints/{output_dir.name}/blueprint.json' for my product:
+Adapt the structure of 'blueprints/{output_dir.name}/blueprint.json' for my product:
 - Product Name: [YOUR_PRODUCT_NAME]
 - Target Audience: [TARGET_AUDIENCE]
 - Core Pain Point: [PAIN_POINT]
 - Value Proposition: [SOLUTION_FEATURE]
-- Output: Generate Part 1 & Part 2 prompts and edl.json matching this exact pacing.
+- Output: Part prompts and edl.json that follow this pacing structure, with an original script.
+  Do not reuse the reference creator's words, face, voice, footage or music.
 ```
 """
 
@@ -950,7 +1036,8 @@ def compile_meta_synthesis(batch_results: list, output_dir: Path):
 """
     for b in batch_results:
         f_name = b["metadata"]["file_name"]
-        first_words = " ".join(b["speech_analysis"].get("full_text", "").split()[:5])
+        speech = b.get("speech_analysis", {})
+        first_words = " ".join((speech.get("hook_excerpt") or speech.get("full_text") or "").split()[:5])
         slug = Path(f_name).stem
         content += f"| **`{f_name}`** | `{b['metadata']['duration']}s` | `{b['speech_analysis']['wpm']}` | `{b['kpi_metrics']['shot_count']}` | `{b['kpi_metrics']['avg_shot_duration_sec']}s` | *\"{first_words}...\"* | [`{slug}`](./{slug}/blueprint.md) |\n"
 
@@ -973,13 +1060,13 @@ Synthesizing the strongest attributes across all {len(batch_results)} videos:
 
 ---
 
-## 🛠️ 4. Ready-to-Clone Command
+## 🛠️ 4. Adapt the Structure
 
-To clone this meta-formula for your product:
+To build an original video on this structure for your product:
 
 ```text
 @skills/video-analyze
-Adapt the META_SYNTHESIS formula in 'blueprints/META_SYNTHESIS.md' for my product [PRODUCT_NAME].
+Adapt the structure in 'blueprints/META_SYNTHESIS.md' for my product [PRODUCT_NAME] with an original script.
 Generate production prompts for Veo / Gemini Omni and assemble the master Reel in video-edit/outputs/.
 ```
 """
@@ -1012,8 +1099,9 @@ def process_single_video(
     model_name: str = "base",
     vision_mode: str = "auto",
     vision_model: str = "gemini-3.8-flash",
+    content_policy: dict | None = None,
 ) -> dict:
-    """Runs complete forensic deconstruction on a single video file."""
+    """Runs the complete structural analysis on a single video file."""
     print(f"\n========================================================")
     print(f"🔬 DECONSTRUCTING VIDEO: {video_path.name}")
     print(f"========================================================")
@@ -1048,7 +1136,7 @@ def process_single_video(
         f"(conf={visual_dna.get('match_confidence')}%) | novel={visual_dna.get('is_novel_format')} | 3D={visual_dna.get('is_3d_cgi')}"
     )
 
-    compile_blueprint(meta, transcript, shots, spikes, visual, output_dir, visual_dna=visual_dna)
+    compile_blueprint(meta, transcript, shots, spikes, visual, output_dir, visual_dna=visual_dna, content_policy=content_policy)
 
     try:
         if audio_wav.exists():
@@ -1065,7 +1153,10 @@ def process_single_video(
 
 def main():
     parser = argparse.ArgumentParser(
-        description="video-analyze: Autonomous Video Reverse-Engineering & DNA Extraction Engine."
+        description=(
+            "video-analyze: structural analysis of reference videos (cut rhythm, cadence, hook mechanics, visual "
+            "format DNA). Analyze the structure, do not copy the content."
+        )
     )
     parser.add_argument("--input", "-i", type=str, help="Path to a single video file to deconstruct.")
     parser.add_argument("--batch", "-b", type=str, help="Directory containing multiple videos to analyze in batch mode.")
@@ -1073,8 +1164,20 @@ def main():
     parser.add_argument("--model", "-m", type=str, default="base", help="Whisper model (tiny, base, small, medium).")
     parser.add_argument("--vision", choices=["auto", "on", "off"], default="auto", help="Gemini Vision visual format DNA extraction (default: auto).")
     parser.add_argument("--vision-model", type=str, default="gemini-3.8-flash", help="Gemini Vision model for visual DNA classification.")
+    parser.add_argument(
+        "--keep-transcript", action="store_true",
+        help="Store the full transcript and per-shot dialogue. Only for videos you own or have licensed.",
+    )
+    parser.add_argument("--source-url", default="", help="Where the video was downloaded from (recorded in content_policy).")
+    parser.add_argument(
+        "--rights-confirmed", action="store_true",
+        help="The user confirmed the right to download and analyze the video at --source-url.",
+    )
 
     args = parser.parse_args()
+    policy = build_content_policy(
+        keep_transcript=args.keep_transcript, source_url=args.source_url, rights_confirmed=args.rights_confirmed
+    )
 
     if not args.input and not args.batch:
         ref_dir = Path("reference-videos")
@@ -1096,7 +1199,8 @@ def main():
             sys.exit(f"Error: Video file not found: {in_file}")
         slug = in_file.stem
         target_dir = out_base / slug if out_base.name != slug else out_base
-        process_single_video(in_file, target_dir, model_name=args.model, vision_mode=args.vision, vision_model=args.vision_model)
+        process_single_video(in_file, target_dir, model_name=args.model, vision_mode=args.vision,
+                             vision_model=args.vision_model, content_policy=policy)
 
     elif args.batch:
         batch_dir = Path(args.batch).resolve()
@@ -1116,7 +1220,8 @@ def main():
         for v in video_files:
             slug = v.stem
             v_out = out_base / slug
-            result = process_single_video(v, v_out, model_name=args.model, vision_mode=args.vision, vision_model=args.vision_model)
+            result = process_single_video(v, v_out, model_name=args.model, vision_mode=args.vision,
+                                          vision_model=args.vision_model, content_policy=policy)
             batch_results.append(result)
 
         compile_meta_synthesis(batch_results, out_base)

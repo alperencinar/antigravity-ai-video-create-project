@@ -230,7 +230,7 @@ HOOK_ARCHETYPES = {
     },
     "numerical_outcome": {
         "hook_title": "Specific Metric / Outcome Hook",
-        "visual_cue": "Bold kinetic typography bursting on screen with 3D counter spinning up to exact number.",
+        "visual_cue": "Fast punch-in as the subject counts the number off on their fingers, eyes wide.",
         "audio_cue": "Rapid high-frequency whoosh + mechanical cash register / notification ping."
     },
     "curiosity_gap": {
@@ -324,6 +324,127 @@ def count_words(text: str) -> int:
 
 _TR_VOWELS = set("aeıioöuüAEIİOÖUÜâîûÂÎÛ")
 
+# Accusative suffix vowel by the last vowel of the word (Turkish 4-way vowel harmony).
+_TR_ACC_VOWEL = {"a": "ı", "ı": "ı", "â": "ı", "e": "i", "i": "i", "î": "i", "o": "u", "u": "u", "û": "u", "ö": "ü", "ü": "ü"}
+# How Turkish speakers read a final digit / a vowel-less acronym letter (decides harmony + buffer 'y').
+_TR_DIGIT_READING = {"0": "sıfır", "1": "bir", "2": "iki", "3": "üç", "4": "dört", "5": "beş", "6": "altı", "7": "yedi", "8": "sekiz", "9": "dokuz"}
+_TR_LETTER_READING = {
+    "b": "be", "c": "ce", "ç": "çe", "d": "de", "f": "fe", "g": "ge", "ğ": "yumuşak ge", "h": "he", "j": "je",
+    "k": "ke", "l": "le", "m": "me", "n": "ne", "p": "pe", "q": "kü", "r": "re", "s": "se", "ş": "şe", "t": "te",
+    "v": "ve", "w": "ve", "x": "iks", "y": "ye", "z": "ze",
+}
+
+
+def tr_lower(text: str) -> str:
+    """Turkish-aware lowercase ('I' -> 'ı', 'İ' -> 'i')."""
+    return (text or "").replace("I", "ı").replace("İ", "i").lower()
+
+
+def tr_accusative(name: str) -> str:
+    """Brand name + apostrophe + accusative suffix with vowel harmony and buffer 'y'.
+
+    Rafta -> Rafta'yı, Masrafo -> Masrafo'yu, Notion -> Notion'u, Bütçem -> Bütçem'i, CRM -> CRM'yi.
+    Multi-word names whose last word visibly carries the possessive -sI take buffer 'n'
+    (Kahve Dünyası'nı, Türk Kahvesi'ni); plain nouns keep buffer 'y' (Smart Taksi'yi, QR Menü'yü).
+    """
+    base = (name or "").strip().rstrip(".,!?;:")
+    if not base:
+        return base
+    last_token = re.sub(r"[^\wÇĞİÖŞÜçğıöşüâîû]+$", "", base.split()[-1]) or base.split()[-1]
+    spoken = tr_lower(last_token)
+    if spoken and spoken[-1].isdigit():
+        spoken = _TR_DIGIT_READING.get(spoken[-1], "bir")
+    elif last_token.isupper() and not any(ch in _TR_VOWELS for ch in last_token):
+        # Vowel-less acronym (CRM, BMW): Turkish reads the last letter by name ("me", "ve").
+        spoken = _TR_LETTER_READING.get(spoken[-1], "e")
+    last_vowel = next((ch for ch in reversed(spoken) if ch in _TR_ACC_VOWEL), "e")
+    suffix = _TR_ACC_VOWEL[last_vowel]
+    if spoken and spoken[-1] in _TR_ACC_VOWEL:
+        # Compound names whose last word ends in the possessive -sI (vowel + s + high vowel:
+        # Kahve Dünyası'nı, Türk Kahvesi'ni) take buffer 'n'. Every other vowel ending takes 'y'
+        # (Rafta'yı, Smart Taksi'yi, QR Menü'yü, Kolay Ütü'yü). A consonant-stem possessive such as
+        # 'Yemek Sepeti' cannot be told apart from a plain noun by spelling and also gets 'y'.
+        is_compound_possessive = (
+            len(base.split()) > 1
+            and len(spoken) >= 3
+            and spoken[-1] in "ıiuü"
+            and spoken[-2] == "s"
+            and spoken[-3] in _TR_ACC_VOWEL
+        )
+        suffix = ("n" if is_compound_possessive else "y") + suffix
+    return f"{base}'{suffix}"
+
+
+def script_word_budget(guardrails: dict = None) -> int:
+    """Hard per-part spoken word ceiling for an 8 s Flow clip (guardrails.json script_copy.max_words_per_part)."""
+    gr = guardrails if isinstance(guardrails, dict) else load_guardrails()
+    try:
+        return int((gr.get("script_copy") or {}).get("max_words_per_part") or 21)
+    except (TypeError, ValueError):
+        return 21
+
+
+# Template lines are kept one word under the hard ceiling so the loop bridge / pauses never overflow it.
+_TEMPLATE_WORD_MARGIN = 1
+# Value propositions longer than this are never pasted into spoken template lines (they make the line
+# unspeakable and blow the 8 s budget); the user is told to pass --custom-pN instead.
+_MAX_SPOKEN_VP_WORDS = 7
+
+
+def spoken_value_prop(value_prop: str, name: str = "") -> str:
+    """Returns the value proposition as a short phrase that can follow a colon in speech, or '' when too long."""
+    vp = re.sub(r"\s+", " ", (value_prop or "")).strip().rstrip(".!?;:,").strip()
+    if not vp or count_words(vp) > _MAX_SPOKEN_VP_WORDS:
+        return ""
+    first = vp.split()[0]
+    keep_case = (
+        first.isupper()
+        or "'" in first
+        or (name and tr_lower(first).startswith(tr_lower(name.split()[0])))
+        or not first[1:].islower()
+    )
+    if not keep_case:
+        vp = tr_lower(first[:1]) + vp[1:]
+    return vp
+
+
+# Google Flow Omni 1.2 Flash clips are a hard 8.04 s (SKILL.md rule 1): a template line must be sized at
+# <= 8 s by estimate_clip_duration_sec, which then asks Flow to finish speaking by 7.5 s.
+CLIP_MAX_SEC = 8
+
+
+def estimated_line_sec(line: str, is_final_loop: bool = False) -> float:
+    """Raw spoken duration of a line as estimate_clip_duration_sec sizes it (before rounding/clamping)."""
+    safe, _ = sanitize_flow_dialogue_for_safety(line)
+    syllables = count_turkish_syllables(safe)
+    stops = len(re.findall(r"[.!?;:]", safe or ""))
+    return syllables / 6.75 + 0.35 + min(0.36, stops * 0.09) + (0.35 if is_final_loop else 0.0)
+
+
+def line_fits_clip(line: str, is_final_loop: bool = False) -> bool:
+    """True when the spoken line gets an <= 8 s clip (speech done by 7.5 s) from estimate_clip_duration_sec."""
+    safe, _ = sanitize_flow_dialogue_for_safety(line)
+    return estimate_clip_duration_sec(safe, is_final_loop=is_final_loop)[0] <= CLIP_MAX_SEC
+
+
+def pick_line(candidates, max_words: int, is_final_loop: bool = False) -> str:
+    """First non-empty candidate within the word budget that also fits one 8 s Flow clip.
+
+    Candidates are listed richest first; a final loop part is measured with its loop tail applied.
+    Falls back to the candidate with the shortest estimated duration.
+    """
+    clean = [c.strip() for c in candidates if c and c.strip()]
+    if not clean:
+        return ""
+
+    def spoken(cand: str) -> str:
+        return _apply_loop_tail(cand) if is_final_loop else cand
+
+    for cand in clean:
+        if count_words(cand) <= max_words and line_fits_clip(spoken(cand), is_final_loop=is_final_loop):
+            return cand
+    return min(clean, key=lambda c: (estimated_line_sec(spoken(c), is_final_loop), count_words(c)))
+
 
 def count_turkish_syllables(text: str) -> int:
     """Estimate Turkish/English spoken syllable count for clip duration budgeting."""
@@ -361,53 +482,59 @@ def estimate_clip_duration_sec(
     return target, finish_before
 
 def get_dynamic_hook_script(hook_type: str, name: str, p_type: str, value_prop: str, custom_hook: str = None) -> str:
-    """Dynamically generates a high-retention Turkish hook script tailored to the niche."""
+    """Dynamically generates a high-retention Turkish hook script tailored to the niche.
+
+    Template hooks are complete, speakable sentences (first sentence <= 12 words, whole line well under the
+    21-word / 8 s budget). The raw value proposition is never pasted in: it is usually a long product
+    description that cannot be read aloud as a hook (Part 2 introduces it when it is short enough).
+    """
     if custom_hook and custom_hook.strip():
         return custom_hook.strip()
 
-    clean_vp = value_prop.strip().rstrip(".")
+    name_acc = tr_accusative(name)
 
     if hook_type == "contrarian":
         if p_type == "automotive":
-            return f"İkinci el araç alırken satıcının lafına güvenmeyi derhal bırakın! 2026'da {clean_vp} için tek bir yol var."
+            return "İkinci el araç alırken satıcının lafına güvenmeyi bırakın! Asıl masraf görmediğiniz detaylarda saklı."
         elif p_type == "influencer_creator":
-            return f"Sosyal medyada duyduğunuz o klasik tavsiyeleri derhal unutun! {clean_vp} konusunda kimse bu gerçeği söylemiyor."
+            return "Sosyal medyada duyduğunuz o klasik tavsiyeleri unutun! Kimse size bu gerçeği açıkça söylemiyor."
         elif p_type in ("saas_web", "mobile_app"):
-            return f"Hâlâ saatlerinizi alan eski yöntemlerle mi uğraşıyorsunuz? 2026'da {clean_vp} için tek bir kestirme yol var."
+            return "Hâlâ saatlerinizi alan eski yöntemlerle mi uğraşıyorsunuz? Bu işin çok daha kısa bir yolu var."
         elif p_type == "health_longevity":
-            return f"Yorgun uyanmayı ve verimsiz günleri kader sanmayı derhal bırakın! {clean_vp} için bu kuralı bilmeniz şart."
+            return "Yorgun uyanmayı ve verimsiz günleri kader sanmayı bırakın! Sorun çoğu zaman küçük bir alışkanlıkta."
         elif p_type == "education_course":
-            return f"Ezbere dayalı eski çalışma tekniklerini derhal bırakın! 2026'da {clean_vp} başarmanın tek bir kanıtlanmış yolu var."
+            return "Ezbere dayalı eski çalışma tekniklerini hemen bırakın! Kalıcı öğrenmenin daha verimli bir yolu var."
         else:
-            return f"Eski ve zaman kaybettiren yöntemlere güvenmeyi derhal bırakın! 2026'da {clean_vp} sağlamanın tek bir yolu var."
+            return "Zaman kaybettiren eski yöntemleri bırakın! Aynı sonuca çok daha kısa yoldan ulaşabilirsiniz."
 
     elif hook_type == "numerical_outcome":
         if p_type == "influencer_creator":
-            return f"Sadece 7 gün içinde {clean_vp} sonucuna nasıl ulaştık? Kimse bu pratik yöntemi açıkça anlatmıyor."
+            return "Sadece yedi günde içerik düzenimi nasıl baştan kurdum? Kimse bu pratik yöntemi açıkça anlatmıyor."
         elif p_type == "automotive":
-            return f"Sadece 30 saniye içinde 120 bin liralık gizli masraftan nasıl kurtulduk? Kimse bu yöntemi anlatmıyor."
+            return "Sadece 30 saniyede 120 bin liralık gizli masraftan nasıl korunduk? Kimse bu yöntemi anlatmıyor."
         elif p_type == "saas_web":
-            return f"Haftada tam 15 saat tasarruf ederek {clean_vp} sonucuna nasıl ulaştık? İşte kimsenin anlatmadığı yöntem."
+            return "Haftada tam 15 saati nasıl geri kazandık? İşte kimsenin anlatmadığı yöntem."
         else:
-            return f"Sadece saniyeler içinde {clean_vp} etkisine nasıl ulaştık? Kimse bu pratik yöntemi anlatmıyor."
+            return "Saatler süren bir işi saniyelere nasıl indirdik? Kimse bu pratik yöntemi anlatmıyor."
 
     elif hook_type == "curiosity_gap":
         if p_type == "influencer_creator":
-            return f"İçerik üreticilerinin ve uzmanların sizden sakladığı çok önemli bir sır var: {clean_vp}."
+            return "İçerik üreticilerinin sizden sakladığı önemli bir sır var. Üstelik düşündüğünüzden çok daha basit."
         elif p_type == "automotive":
-            return f"Oto galericilerin ve ekspertizlerin sizden sakladığı bir yapay zeka sırrı var ve bunu bilmek şart."
+            return "Oto galericilerin sizden sakladığı bir sır var. Bunu bilmeden sakın araba almayın."
         else:
-            return f"Sektördeki çoğu uzmanın sizden sakladığı çok önemli bir yapay zeka sırrı var: {clean_vp}."
+            return "Sektördeki çoğu uzmanın sizden sakladığı önemli bir sır var. Üstelik düşündüğünüzden çok daha basit."
 
     elif hook_type == "pov_realism":
+        # The brand name sits in a short opening sentence so multi-word names keep it <= 12 words (Law 10).
         if p_type == "influencer_creator":
-            return f"POV: {clean_vp} için her yolu denedin ama nihayet işe yarayan tek formülü keşfettin..."
+            return "POV: Her yolu denedin ama sonunda gerçekten işe yarayan tek formülü keşfettin..."
         elif p_type == "automotive":
-            return f"POV: Beğendiğin arabayı almaya gittin ama satıcıya sormadan önce cebinden {name}'ı çıkardın..."
+            return f"POV: Beğendiğin arabayı almaya gittin. Satıcıya sormadan önce cebinden {name_acc} çıkardın..."
         else:
-            return f"POV: {name} ile tanıştın ve {clean_vp} artık tek dokunuşla çözülüyor..."
+            return f"POV: {name} ile tanıştın. En sıkıcı işin artık tek dokunuşla çözülüyor..."
 
-    return f"Dikkat! {clean_vp} konusunda bildiğiniz her şeyi unutun."
+    return "Dikkat! Bu konuda bildiğiniz her şeyi unutun."
 
 def load_blueprint_context(blueprint_path) -> dict:
     """Loads reverse-engineered video DNA from video-analyze blueprint.json."""
@@ -466,7 +593,10 @@ def load_blueprint_context(blueprint_path) -> dict:
         "recommended_parts": recommended_parts,
         "shot_count": len(shots),
         "avg_shot_duration_sec": avg_shot,
-        "hook_transcript_excerpt": (speech.get("full_text") or "")[:180].strip(),
+        # SEC-7: structural analysis only — a short hook excerpt, never the reference creator's full script
+        "hook_transcript_excerpt": " ".join(
+            str(speech.get("hook_excerpt") or speech.get("full_text") or "").split()[:8]
+        ),
         "speech_onset_latency": speech.get("speech_onset_latency", 0.0),
         "visual_dna": vdna,
         "arc_pattern": narc.get("arc_pattern"),
@@ -563,7 +693,7 @@ def build_clean_scene_ref_flow_prompt(
     scene_hint: str = "",
 ) -> str:
     """
-    Anti-Hallucination Dual-Tag Google Flow prompt builder (Omni 1.2 Flash 6-8s, compact <=1030 chars).
+    Anti-Hallucination Dual-Tag Google Flow prompt builder (Omni 1.2 Flash 6-8s, compact: <= 1050 chars for template lines).
     - Uses `generate_video_with_references` (combines @scene_ref + @Me voice clone).
     - Adds whole-speech framing-safe eye lock, 2-beat chest-level gestures, and @Me-safe vocal emotion (#55).
     - Strictly bans on-screen text/captions and preserves exact verbatim dialogue under policy guardrails.
@@ -591,19 +721,59 @@ def build_clean_scene_ref_flow_prompt(
         return (
             f"STATIC HIGH-ANGLE ELEVATED CAMERA SHOT looking down from above at the seated speaker, matching 100% of the FIRST attached photo's elevated camera position, generous empty top-third headroom above hair, lighting, outfit, and non-mirrored background layout; "
             f"NEVER level camera to eye-level, NEVER zoom tighter, NEVER crop top headroom, NEVER mirror sides, NEVER invent extra items; STRICTLY NO on-screen text, NO subtitles, NO captions.\n"
-            f"Speaker: {voice_tag} seated in that exact elevated high-angle frame and outfit from the FIRST photo (natural voice: {perf['vocal_emotion']}), speaking at 00:00.00 zero delay ({target_sec}s, 155 WPM finishing before 0{finish_before:.1f}s), no music.\n"
+            f"Speaker: {voice_tag} seated in that exact elevated frame and outfit (natural voice: {perf['vocal_emotion']}), speaking at 00:00.00 zero delay ({target_sec}s, 155 WPM finishing before 0{finish_before:.1f}s), no music.\n"
             f"Choreography: {perf['eye_lock']}, {safe_action}.{no_opening_sfx}{loop_cue}\n"
             f"Turkish dialogue: \"{safe_line}\""
         )
     return (
         f"Generate 1 vertical 9:16 video ({target_sec}s) using Omni 1.2 Flash via Reference-to-Video (generate_video_with_references) "
-        f"with {ref_tag} FIRST (exact framing, scale, lighting, outfit, non-mirrored room layout) "
-        f"and {voice_tag} SECOND (speaker in his natural voice: {perf['vocal_emotion']}). "
-        f"SCENE LOCK: Match 100% of FIRST photo's framing, lighting, outfit, and non-mirrored room; "
+        f"with {ref_tag} FIRST (scene) "
+        f"and {voice_tag} SECOND (speaker in their natural voice: {perf['vocal_emotion']}). "
+        f"SCENE LOCK: Match 100% of FIRST photo's framing, scale, lighting, outfit, and non-mirrored room; "
         f"NEVER drop to eye-level, NEVER zoom tighter, NEVER pan up, NEVER mirror sides, NEVER invent extra items; "
         f"STRICTLY NO on-screen text, NO subtitles, NO captions. "
         f"Action: Start speaking immediately at 00:00.00 zero delay ({target_sec}s clip, 155 WPM finishing cleanly before 0{finish_before:.1f}s), "
         f"{perf['eye_lock']}, {safe_action}.{no_opening_sfx}{loop_cue} No background music. "
+        f"Exact verbatim Turkish dialogue: \"{safe_line}\""
+    )
+
+
+def build_compact_flow_prompt(
+    *,
+    part_num: int,
+    fmt_name: str,
+    char_desc: str,
+    env_anchor: str,
+    camera: str,
+    action: str,
+    audio: str,
+    voice: str,
+    script_line: str,
+    is_final_loop: bool = False,
+    p1_lead_in: str = "",
+) -> str:
+    """Compact Google Flow prompt for the no-reference path (no --scene-ref).
+
+    Same contract as build_clean_scene_ref_flow_prompt: one clip duration computed from the spoken
+    syllables, the guardrails' required 'STRICTLY NO on-screen text' clause, and the dialogue last under an
+    'Exact verbatim Turkish dialogue:' header (lint and repair-prompt split prose/dialogue on it), kept
+    near the guardrails' 1050-char limit.
+    """
+    safe_line, _ = sanitize_flow_dialogue_for_safety(script_line)
+    target_sec, finish_before = estimate_clip_duration_sec(safe_line, is_final_loop=is_final_loop)
+    continuity = " Same person, outfit, room as Part 1." if part_num > 1 else ""
+    loop = ""
+    if is_final_loop:
+        loop = " Loop: end on a rising, unfinished pitch; in the last 1.5s return to the Part 1 opening pose."
+    audio_line = f"Audio: {audio} " if audio else ""
+    return (
+        f"9:16 vertical video, {target_sec}s, {fmt_name}. "
+        f"Subject: {char_desc}.{continuity} "
+        f"Setting: {env_anchor}; locked background, no drift. "
+        f"Camera: {camera} "
+        f"Action: Speaks from 00:00.00, done by {finish_before:.1f}s. {action}{loop} "
+        f"STRICTLY NO on-screen text, NO subtitles, NO captions. "
+        f"{audio_line}{voice} No background music. "
         f"Exact verbatim Turkish dialogue: \"{safe_line}\""
     )
 
@@ -674,6 +844,7 @@ def build_prompts_manifest(
             "continuity_anchors": p.get("continuity_anchors", {}),
             "action_handoff": p.get("action_handoff", {}),
             "flow_safety_notes": part_notes,
+            "script_warnings": list(p.get("script_warnings", [])),
             "guardrail_lint": prompt_lint,
             "status": "pending",
         })
@@ -699,6 +870,7 @@ def build_prompts_manifest(
             "loop_archetype": data["loop_archetype"],
             "loop_bridge_phrase": data["loop_bridge_phrase"],
             "character_profile": data["character_profile"],
+            "script_warnings": list(data.get("script_warnings", [])),
         },
         "blueprint": blueprint_context or {},
         "generation": {
@@ -760,6 +932,108 @@ def _parse_parts_arg(raw_parts: str) -> int:
     return val
 
 
+# Spoken Peak / Release beats for Parts 3..N-1. Every line is a sentence the presenter says to the viewer
+# (never an editing note) and stays inside the 8 s word budget.
+_PEAK_BEATS = (
+    "Ama asıl fark şurada: {name} her adımda size yol gösteriyor, siz sadece sonuca odaklanıyorsunuz.",
+    "Peki çoğu insan nerede zaman kaybediyor? Tam da kimsenin fark etmediği o küçük tekrarlarda.",
+    "Üstelik asıl sürpriz şu: bunu kullanmak için hiçbir teknik bilgiye ihtiyacınız yok.",
+)
+_RELEASE_BEATS = (
+    "Şimdi bakın: {name} ile sonucu ilk günden net bir şekilde görüyorsunuz.",
+    "Kısacası, her gün uğraştığınız o karmaşa artık birkaç basit adıma iniyor.",
+    "Adım adım ilerliyorsunuz; her şey sade, anlaşılır ve tamamen sizin kontrolünüzde kalıyor.",
+)
+_TRY_VERB = {"ecommerce_physical": "hemen keşfedin", "fashion_apparel": "hemen keşfedin"}
+
+
+def clean_cta_lines(p_type: str, name: str, name_acc: str) -> list:
+    """Closing lines for --closing-mode clean_cta, richest first.
+
+    Each one carries an explicit comment CTA in the Flow policy-safe form learned in Video 46 (#61):
+    'aşağıya X yazmanız yeterli' instead of 'yoruma X yaz'. The script audit
+    (generate_script.audit_script_copy, Law 7) recognises it, so a clean ending needs no loop bridge.
+    """
+    if p_type == "influencer_creator":
+        return [
+            "Tüm bu sistemi kendi içeriklerinizde uygulamak için videoyu kaydedin; aşağıya SİSTEM yazmanız yeterli, linki göndereyim.",
+            "Videoyu kaydedin; aşağıya SİSTEM yazmanız yeterli, linki hemen göndereyim.",
+        ]
+    if p_type == "automotive":
+        return [
+            f"Sürpriz masraflara veda etmek için {name_acc} ücretsiz indirin; aşağıya {name} yazmanız yeterli, linki göndereyim.",
+            f"{name_acc} ücretsiz indirin; aşağıya {name} yazmanız yeterli, linki göndereyim.",
+            f"Aşağıya {name} yazmanız yeterli, linki hemen göndereyim.",
+        ]
+    verb = _TRY_VERB.get(p_type, "hemen ücretsiz deneyin")
+    return [
+        f"Zaman kaybetmeden {name_acc} {verb}; aşağıya {name} yazmanız yeterli, bağlantıyı göndereyim.",
+        f"{name_acc} {verb}; aşağıya {name} yazmanız yeterli, bağlantıyı göndereyim.",
+        f"Aşağıya {name} yazmanız yeterli, bağlantıyı hemen göndereyim.",
+    ]
+
+
+def _final_cta_line(p_type: str, name: str, name_acc: str, infinite_loop: bool, loop_bridge_phrase: str, max_words: int) -> str:
+    """Closing CTA for the last part (loop bridge appended in loop mode), kept inside the word and 8 s budget."""
+    if infinite_loop:
+        bridge = f" {loop_bridge_phrase}" if loop_bridge_phrase else ""
+        if p_type == "influencer_creator":
+            base = ["Daha fazla tüyo ve ücretsiz rehber için videoyu hemen kaydedin ve takipte kalın!", "Daha fazla tüyo için videoyu kaydedin ve takipte kalın!", "Videoyu kaydedin!"]
+        elif p_type == "saas_web":
+            base = [f"Ekibinizi hızlandırmak ve verimliliği artırmak için {name_acc} hemen deneyin!", f"Ekibinizi hızlandırmak için {name_acc} hemen deneyin!", f"{name_acc} hemen ücretsiz deneyin!", f"{name_acc} hemen deneyin!"]
+        elif p_type == "automotive":
+            base = [f"Sürpriz masraflara veda etmek için {name_acc} hemen App Store ve Google Play'den indirin!", f"{name_acc} hemen ücretsiz indirin!", f"{name_acc} hemen indirin!"]
+        else:
+            verb = _TRY_VERB.get(p_type, "hemen ücretsiz deneyin")
+            base = [f"{name_acc} {verb} ve farkı ilk günden görün!", f"{name_acc} {verb}!", f"{name_acc} hemen deneyin!"]
+        return pick_line([b + bridge for b in base], max_words, is_final_loop=True)
+    return pick_line(clean_cta_lines(p_type, name, name_acc), max_words)
+
+
+def _apply_loop_tail(script: str) -> str:
+    """Marks a template-generated closing line as an unfinished loop sentence ('--')."""
+    if script.endswith(("--", "?", "...")):
+        return script
+    if script.endswith("."):
+        return script[:-1] + "--"
+    return script + "--"
+
+
+def check_custom_script(part_num: int, text: str, max_words: int, is_final: bool = False, infinite_loop: bool = False) -> list:
+    """User-supplied lines are used verbatim; this only reports what the old code silently 'fixed'."""
+    notes = []
+    wc = count_words(text)
+    if wc > max_words:
+        notes.append(
+            f"Part {part_num}: özel metin {wc} kelime; 8 sn'lik Flow klibi için üst sınır {max_words} kelime. "
+            "Metin değiştirilmeden kullanıldı; konuşma klibe sığmayabilir, kısaltmanız önerilir."
+        )
+    elif wc < 12:
+        notes.append(
+            f"Part {part_num}: özel metin yalnızca {wc} kelime (önerilen 16-20). Metin değiştirilmeden kullanıldı; klip kısa kalabilir."
+        )
+    if is_final and infinite_loop and not (text.endswith("--") or text.endswith("?") or text.endswith("...")):
+        notes.append(
+            f"Part {part_num}: sonsuz döngü açık ama özel kapanış metni bir döngü köprüsüyle ('?', '...' veya '--') bitmiyor. "
+            "Metin değiştirilmeden kullanıldı."
+        )
+    return notes
+
+
+def first_sentence(text: str, max_chars: int = 70) -> str:
+    """Opening sentence of a line (used to tie the loop ending back to Part 1)."""
+    txt = (text or "").strip()
+    head = re.split(r"(?<=[.!?])\s+", txt, maxsplit=1)[0].strip()
+    return head if len(head) <= max_chars else head[:max_chars].rsplit(" ", 1)[0]
+
+
+def duration_label(target_sec: int, resolved_source_mode: str = "ai_clips") -> str:
+    """Per-part duration shown in prompts.md; the same number the Flow prompt asks for."""
+    if resolved_source_mode == "real_camera":
+        return "~8 - 9s konuşma dilimi (real_camera tek çekim beat)"
+    return f"{target_sec} saniye (Flow klip hedefi)"
+
+
 def _build_extension_part_entry(
     *,
     p_num: int,
@@ -779,72 +1053,38 @@ def _build_extension_part_entry(
     scene_ref: str,
     voice_clone: str,
     resolved_source_mode: str,
+    v_lock: str = "",
+    max_words: int = 21,
 ) -> dict:
     """Builds Part 3..N entries uniformly: intermediate sawtooth Peak/Release beats and final Payoff+CTA closing."""
     is_final = (p_num == total_parts)
     is_peak = (p_num % 2 == 1)
+    name_acc = tr_accusative(name)
+    template_budget = max_words - _TEMPLATE_WORD_MARGIN
+    script_warnings = []
 
-    if custom_script and custom_script.strip():
+    is_custom = bool(custom_script and custom_script.strip())
+    if is_custom:
         part_script = custom_script.strip()
+        script_warnings = check_custom_script(p_num, part_script, max_words, is_final=is_final, infinite_loop=infinite_loop)
     elif is_final:
-        if infinite_loop:
-            if p_type == "influencer_creator":
-                part_script = f"Daha fazla tüyo ve ücretsiz rehber için videoyu hemen kaydedin ve takipte kalın! {loop_bridge_phrase}"
-            elif p_type == "saas_web":
-                part_script = f"Ekibinizi hızlandırmak ve verimliliği artırmak için {name}'ı hemen deneyin! {loop_bridge_phrase}"
-            elif p_type == "automotive":
-                part_script = f"Sürpriz masraflara veda etmek için {name}'ı hemen App Store ve Google Play'den indirin! {loop_bridge_phrase}"
-            else:
-                part_script = f"Siz de hemen {clean_vp} avantajından yararlanmak için {name}'ı ücretsiz deneyin! {loop_bridge_phrase}"
-        else:
-            if p_type == "influencer_creator":
-                part_script = "Tüm bu sistemi kendi içeriklerinde uygulamak için videoyu kaydet ve yorumlara KATIL yaz, linki hemen göndereyim."
-            elif p_type == "automotive":
-                part_script = f"Sürpriz masraflara veda etmek için {name}'ı hemen App Store ve Google Play'den ücretsiz indir ve dene."
-            else:
-                part_script = f"Zaman kaybetmeden {name}'ı hemen dene, yorumlara REHBER yaz, bağlantı sana doğrudan gelsin."
+        part_script = _final_cta_line(p_type, name, name_acc, infinite_loop, loop_bridge_phrase, template_budget)
     else:
-        if is_peak:
-            beat_templates = [
-                f"Ama asıl fark tam burada başlıyor: ilk beş saniyeden sonra gelen sert zıtlık {name} ile dikkati tekrar 90'a fırlatır.",
-                f"Peki asıl kritik kırılma ne mi? İzleyici tam çıkacakken yeni bir kanıt ve beklenmedik bakış açısıyla merakı tazelersin.",
-                f"İşte pek çok kişinin atladığı üçüncü zirve: büyük sonucu tek seferde değil, küçük sarsıcı darbelerle peş peşe vermektir.",
-            ]
-        else:
-            beat_templates = [
-                f"Şimdi nefes payı ver: gerilimi kısa süre düşürüp {name} ile somut çıktıyı sade bir grafikle gözler önüne ser.",
-                "Ardından kısa bir çözüm nefesi gelir; çünkü aralıksız yükleme izleyiciyi yorar, ritimli iniş çıkışsa sonuna kadar tutar.",
-                "Tam bu aşamada görsel sahneyi bölüp net adım göstererek karmaşık fikri herkesin uygulayabileceği sadeliğe indirirsin.",
-            ]
-        part_script = beat_templates[((p_num - 3) // 2) % len(beat_templates)]
+        beats = _PEAK_BEATS if is_peak else _RELEASE_BEATS
+        start = ((p_num - 3) // 2) % len(beats)
+        rotated = [beats[(start + i) % len(beats)].format(name=name) for i in range(len(beats))]
+        part_script = pick_line(rotated, template_budget)
 
-    loop_audio_context = ""
-    if infinite_loop and is_final:
-        if part_script.endswith("."):
-            part_script = part_script[:-1] + "--"
-        elif not (part_script.endswith("--") or part_script.endswith("?") or part_script.endswith("...")):
-            part_script = part_script + "--"
-        p1_lead_in = p1_script.split(".")[0].strip() if "." in p1_script else p1_script[:60].strip()
-        last_words = " ".join(part_script.replace("--", "").split()[-3:]).rstrip(".,?!")
-        loop_audio_context = (
-            f"CRITICAL AUDIO CONTEXT & INTONATION RULE: This clip forms an INFINITE LOOP. "
-            f"The final words \"{last_words}--\" DO NOT END THE SENTENCE. They connect directly to Part 1 opening line: \"{p1_lead_in}\". "
-            f"Maintain a rising, suspended comma intonation without dropping pitch. "
-        )
-
-    safe_speech, _ = sanitize_flow_dialogue_for_safety(part_script)
-    if voice_clone and voice_clone.strip():
-        voice_directive = f"Voice Source (STRICT RULE): MANDATORY USE of {voice_clone.strip()} avatar voice clone. Dialogue by {voice_clone.strip()}: '{safe_speech}'."
-    elif is_final:
-        voice_directive = f"Native audio: Soft ambient synth riser + crystal confirmation ping. 30ms anti-pop audio ramp. Speech delivery: '{safe_speech}'."
-    else:
-        voice_directive = f"Native audio: Clean studio room acoustics, steady conversational pacing. Speech delivery: '{safe_speech}'."
+    if infinite_loop and is_final and not is_custom:
+        part_script = _apply_loop_tail(part_script)
+    p1_lead_in = first_sentence(p1_script)
 
     word_cnt = count_words(part_script)
     is_final_loop = bool(is_final and infinite_loop)
+    safe_speech, _ = sanitize_flow_dialogue_for_safety(part_script)
+    target_sec, finish_before = estimate_clip_duration_sec(safe_speech, is_final_loop=is_final_loop)
 
     if scene_ref and scene_ref.strip():
-        p1_lead_for_loop = p1_script.split(".")[0].strip() if "." in p1_script else p1_script[:60].strip()
         veo_prompt = build_clean_scene_ref_flow_prompt(
             part_num=p_num,
             total_parts=total_parts,
@@ -853,33 +1093,43 @@ def _build_extension_part_entry(
             action_summary="",
             script_line=part_script,
             is_final_loop=is_final_loop,
-            p1_lead_in=p1_lead_for_loop,
+            p1_lead_in=p1_lead_in,
             scene_hint=hero_env,
         )
     else:
-        loop_action = (
-            " In the final 1.5 seconds, subject posture smoothly resets to neutral listening pose matching Part 1 Frame 0 to create an infinite loop."
-            if is_final_loop
-            else ""
-        )
-        cam_line = (
-            "Medium-wide frontal camera pull-out, smooth stabilization."
-            if is_final
-            else ("Subtle 1.12x gimbal push-in holding steady eye contact." if is_peak else "1.00x balanced medium chest-up framing, smooth gimbal lock.")
-        )
-        veo_prompt = (
-            f"Format: {fmt['name']}. Clip Duration: 8 to 10 seconds. 9:16 Vertical. "
-            f"Subject Anchor: EXACT MATCH {char_desc}. Same clothing and posture as Part {p_num - 1}. "
-            f"Environment: EXACT MATCH {hero_env}. "
-            f"Camera: {cam_line} "
-            f"Action: ACTION STARTS AT 00:00.00 WITH ZERO DELAY. Continues seamlessly from Part {p_num - 1}. "
-            f"STRICTLY NO on-screen text, NO subtitles, NO captions. Subject delivers message with total authenticity and clarity."
-            f"{loop_action} {loop_audio_context}{voice_directive}"
+        if is_final:
+            camera = "Medium-wide frontal pull-out, smooth stabilization."
+            action = "Delivers the closing line with calm confidence and open hands."
+            audio = "Soft synth riser and confirmation ping, 30ms anti-pop ramp at the end."
+        elif is_peak:
+            camera = "Subtle 1.12x gimbal push-in holding steady eye contact."
+            action = "Leans in slightly with one crisp hand beat on the key word."
+            audio = "Clean room acoustics, steady conversational pacing."
+        else:
+            camera = "1.00x balanced medium chest-up framing, smooth gimbal lock."
+            action = "Calm two-hand step-by-step gestures, relaxed shoulders."
+            audio = "Clean room acoustics, steady conversational pacing."
+        if voice_clone and voice_clone.strip():
+            voice = f"Voice: {voice_clone.strip()} voice clone only, the same cloned voice as Part 1."
+        else:
+            voice = f"Voice: {v_lock or 'natural native Turkish speech'}, same voice as Part 1."
+        veo_prompt = build_compact_flow_prompt(
+            part_num=p_num,
+            fmt_name=fmt["name"],
+            char_desc=char_desc,
+            env_anchor=env_anchor,
+            camera=camera,
+            action=action,
+            audio=audio,
+            voice=voice,
+            script_line=part_script,
+            is_final_loop=is_final_loop,
+            p1_lead_in=p1_lead_in,
         )
 
     higgs_prompt = (
         f"[Model: Gemini Omni / Veo 3.1 / Higgsfield Seedance] "
-        f"[Part: {p_num} of {total_parts} (8-10s)] "
+        f"[Part: {p_num} of {total_parts} ({target_sec}s)] "
         f"[Format: {fmt['name']}] "
         f"[Subject: Locked character from Part 1..{p_num - 1} ({char_desc})] "
         f"[Action: {'Direct CTA' + (', resets posture in last 1.5s for seamless infinite loop' if is_final_loop else '') if is_final else ('Sawtooth peak contrast delivery' if is_peak else 'Calm visual release delivery')}]."
@@ -913,23 +1163,19 @@ def _build_extension_part_entry(
         end_action = f"Part {p_num + 1} geçişi için kesintisiz bakış ve eller açık vücut dili devri yapar."
         match_note = f"Part {p_num + 1} ile ~30ms akustik miks ve sıfır ölü hava üzerinden bağlanır."
 
-    dur_label = (
-        "~8 - 9s konuşma dilimi (real_camera tek çekim beat)"
-        if resolved_source_mode == "real_camera"
-        else "8 - 10 saniye (Gemini Omni 1.2 Flash Kısıtı: Max 10s)"
-    )
-
     return {
         "part_number": p_num,
-        "target_duration": dur_label,
+        "target_duration": duration_label(target_sec, resolved_source_mode),
+        "target_clip_sec": target_sec,
         "phase_name": phase_name,
         "goal": goal,
         "recording_mode": resolved_source_mode,
         "script_line": part_script,
         "word_count": word_cnt,
-        "recommended_pace": "150 WPM (~8.5 saniye konuşma süresi)",
+        "recommended_pace": f"150 WPM (~{finish_before} saniye konuşma süresi)",
         "google_flow_veo_prompt": veo_prompt,
         "higgsfield_mcsl_prompt": higgs_prompt,
+        "script_warnings": script_warnings,
         "continuity_anchors": {
             "character": char_desc,
             "clothing": clothing_anchor,
@@ -996,9 +1242,9 @@ def compile_multipart_package(
     if voice_desc and voice_desc.strip():
         v_lock = voice_desc.strip()
     elif p_type == "influencer_creator":
-        v_lock = "Authentic personal voice of the avatar: warm, natural conversational Turkish male baritone, 100% stable pitch, authentic native Turkish diction, zero foreign accent, zero robotic vocoder glitch"
+        v_lock = "the avatar's own warm Turkish voice, stable pitch"
     else:
-        v_lock = "Natural native Turkish speech, consistent warm tone, clear pronunciation, zero robotic artifact"
+        v_lock = "natural native Turkish voice, warm and clear"
 
     # Select loop bridge
     bridge_options = LOOP_BRIDGES.get(loop_archetype, LOOP_BRIDGES["syntactic_question"])
@@ -1031,78 +1277,78 @@ def compile_multipart_package(
     if motion_track:
         if p_type == "influencer_creator":
             if "desk" in scene_desc.lower() or "above" in scene_desc.lower() or "keyboard" in scene_desc.lower() or not scene_desc:
-                camera_directive_veo = "Camera: Dynamic motion-tracking 35mm lens looking slightly down from above (creator desk POV). The camera smoothly motion-tracks the avatar's subtle head turns and facial conversational tilts with organic gimbal micro-damping, maintaining eye-contact alignment and centered framing while preserving background geometry with subtle realistic parallax."
                 camera_directive_higgs = "Dynamic 35mm motion-tracking locked to avatar head turns and conversational tilts, subtle organic gimbal damping"
             else:
-                camera_directive_veo = "Camera: Dynamic motion-tracking 35mm f/1.8 lens. The camera smoothly motion-tracks the creator's conversational head tilts and gestures with organic gimbal micro-damping, maintaining eye-contact alignment and centered framing while locking background environment geometry."
                 camera_directive_higgs = "Dynamic 35mm motion-tracking locked to creator conversational movements, subtle organic gimbal damping"
         elif p_type in ("mobile_app", "saas_web"):
-            camera_directive_veo = "Camera: Dynamic macro-stabilized 45-degree angle tracking camera. The camera smoothly motion-tracks hand movements, screen orientation, and finger-to-glass interactions with organic gimbal micro-damping, maintaining sharp centered framing on the UI while preserving room background geometry with zero edge warping."
             camera_directive_higgs = "Dynamic macro tracking locked to hand and screen UI gestures, organic gimbal stabilization"
         elif p_type in ("ecommerce_physical", "fashion_apparel"):
-            camera_directive_veo = "Camera: Dynamic orbital arc tracking camera (85mm cinema prime). The camera smoothly tracks subject motion and tactile product handling with commercial robotic arm precision and organic gimbal micro-damping, maintaining razor-sharp focus on details while locking studio geometry with zero distortion."
             camera_directive_higgs = "Robotic motion-tracking locked to product handling and subject motion, studio gimbal stabilization"
         elif p_type == "automotive":
-            camera_directive_veo = "Camera: Dynamic low-angle tracking dolly push-in (35mm lens). The camera smoothly motion-tracks the expert's natural walking steps and vehicle contours with organic gimbal micro-damping, keeping subject and vehicle centered while locking garage/showroom geometry with zero warping."
             camera_directive_higgs = "Dynamic low-angle tracking locked to presenter movements around vehicle, organic gimbal stabilization"
         elif p_type in ("education_course", "health_longevity"):
-            camera_directive_veo = "Camera: Dynamic 50mm instructional tracking camera. The camera smoothly motion-tracks the presenter's subtle head turns and explanatory hand gestures with organic gimbal micro-damping, maintaining eye-contact alignment and centered framing while locking background environment geometry."
             camera_directive_higgs = "Dynamic 50mm motion-tracking locked to presenter gestures and head movements, organic gimbal damping"
         else:
-            camera_directive_veo = "Camera: Dynamic motion-tracking 35mm lens. The camera smoothly motion-tracks the subject's subtle head turns and natural gestures with organic gimbal micro-damping, maintaining eye-contact alignment and centered framing while preserving background geometry with subtle realistic parallax."
             camera_directive_higgs = "Dynamic 35mm motion-tracking locked to subject head turns and natural gestures, organic gimbal damping"
     else:
-        camera_directive_veo = f"Camera: {archetype['camera_rig']}. {archetype['lens']}."
         camera_directive_higgs = f"{archetype['lens']}, locked static tripod"
+    # Short camera line for the compact Flow prompts (no --scene-ref), keeps them near the 1050-char limit.
+    if not motion_track:
+        compact_camera = "Locked static tripod."
+    elif p_type == "influencer_creator":
+        compact_camera = "35mm tracking on head turns, gentle gimbal damping."
+    elif p_type in ("mobile_app", "saas_web"):
+        compact_camera = "45-degree tracking on hands and screen, gimbal-stabilized."
+    elif p_type in ("ecommerce_physical", "fashion_apparel"):
+        compact_camera = "85mm orbital tracking on product handling."
+    elif p_type == "automotive":
+        compact_camera = "Low-angle 35mm tracking around the vehicle."
+    elif p_type in ("education_course", "health_longevity"):
+        compact_camera = "50mm tracking on gestures and head turns."
+    else:
+        compact_camera = "35mm tracking on head turns and gestures."
 
-    # --- PART 1 (00:00 - 00:08-10s) : Kanca & Problem ---
-    if custom_p1 and custom_p1.strip():
-        p1_script = custom_p1.strip()
-    elif hook_text and hook_text.strip():
-        p1_script = hook_text.strip()
+    # --- PART 1 (00:00 - 00:08s) : Kanca & Problem ---
+    # User-supplied lines (--custom-p1 / --hook-text) are used verbatim: out-of-budget text is reported in
+    # script_warnings instead of being padded with a stock sentence or cut mid-sentence.
+    max_words = script_word_budget()
+    template_budget = max_words - _TEMPLATE_WORD_MARGIN
+    name_acc = tr_accusative(name)
+    vp_spoken = spoken_value_prop(value_prop, name)
+    script_warnings = []
+    if not vp_spoken and clean_vp:
+        script_warnings.append(
+            f"Değer önerisi {count_words(clean_vp)} kelime; konuşma metnine birebir alınmadı "
+            f"(şablon en fazla {_MAX_SPOKEN_VP_WORDS} kelimelik değer önerisini diyaloğa koyar). "
+            "Kendi cümleleriniz için --custom-p1 ... --custom-p4 kullanın."
+        )
+
+    p1_custom = (custom_p1 or "").strip() or (hook_text or "").strip()
+    p1_warnings = []
+    if p1_custom:
+        p1_script = p1_custom
+        p1_warnings = check_custom_script(1, p1_script, max_words, is_final=(parts == 1), infinite_loop=infinite_loop)
     else:
         p1_script = get_dynamic_hook_script(resolved_hook_type, name, p_type, value_prop)
-
+        if parts == 1 and infinite_loop:
+            p1_script = _apply_loop_tail(p1_script)
     p1_words = count_words(p1_script)
-    if p1_words < 18:
-        if p_type == "influencer_creator":
-            p1_script += f" Çünkü eski alışkanlıklar hem zamanınızı hem de potansiyelinizi tüketiyor."
-        elif p_type == "saas_web":
-            p1_script += f" Çünkü manuel süreçler şirketinize her gün binlerce lira kaybettiriyor."
-        else:
-            p1_script += f" Çünkü eski yöntemler hem paranızı hem de vaktinizi çalıyor."
-    elif p1_words > 24:
-        words = p1_script.split()
-        p1_script = " ".join(words[:24])
-    if parts == 1 and infinite_loop:
-        if p1_script.endswith("."):
-            p1_script = p1_script[:-1] + "--"
-        elif not (p1_script.endswith("--") or p1_script.endswith("?") or p1_script.endswith("...")):
-            p1_script = p1_script + "--"
-    p1_words = count_words(p1_script)
+    p1_safe, _ = sanitize_flow_dialogue_for_safety(p1_script)
+    p1_target_sec, p1_finish = estimate_clip_duration_sec(p1_safe, is_final_loop=(parts == 1 and infinite_loop))
 
     if p_type == "influencer_creator":
-        p1_action_veo = f"Looking up at camera above, gestures expressively while speaking into microphone, turning head subtly left and right. Crash zoom into creator face with intense concern and focused conviction."
+        p1_action_veo = f"{hook['visual_cue']} Expressive gestures, subtle head turns."
         p1_action_higgs = f"Zero dead-air pattern interrupt hook at 00:00.00. Gestures expressively at camera, eye-level vlog focus."
         p1_handoff_end = "Karakter kameraya doğru samimi bir jest yapar, Part 2 çözümüne geçiş için elini hafifçe kaldırır."
     else:
-        p1_action_veo = f"Crash zoom into subject face with intense concern, {hook['visual_cue']}. Subject gestures with hand toward a troubled scenario before reaching into pocket for smartphone."
+        p1_action_veo = f"{hook['visual_cue']} Gestures toward the problem, then lifts a smartphone to chest height."
         p1_action_higgs = f"Zero dead-air pattern interrupt hook at 00:00.00. {hook['visual_cue']}. Reaches into pocket to pull out smartphone at second 8."
         p1_handoff_end = "Karakter akıllı telefonunu göğüs hizasına kaldırır, başparmağı ekran üzerindedir (Match-cut pozisyonu)."
 
-    safe_p1_speech, _ = sanitize_flow_dialogue_for_safety(p1_script)
     if voice_clone and voice_clone.strip():
-        p1_voice_directive = (
-            f"Voice Source (STRICT RULE): MANDATORY USE of {voice_clone.strip()} avatar voice clone. "
-            f"Strictly use {voice_clone.strip()} voice, DO NOT generate generic synthetic voice. Zero voice drift. "
-            f"Dialogue by {voice_clone.strip()}: '{safe_p1_speech}'."
-        )
+        p1_voice = f"Voice: {voice_clone.strip()} voice clone only, no generic synthetic voice, zero drift."
     else:
-        p1_voice_directive = (
-            f"Acoustic & Voice Lock: STRICT RULE: The speaker MUST strictly use the avatar's authentic voice timbre and cadence ({v_lock}). "
-            f"Pitch, cadence, and vocal energy must remain 100% consistent with zero drift, zero robotic vocoder glitch, and crystal clear native Turkish diction. "
-            f"Audio & Foley: Immediate 00:00 50Hz sub-bass impact thump (-2dB) + {hook['audio_cue']} Native speech delivery: '{safe_p1_speech}'."
-        )
+        p1_voice = f"Voice: {v_lock}, zero drift."
 
     if scene_ref and scene_ref.strip():
         p1_veo = build_clean_scene_ref_flow_prompt(
@@ -1112,20 +1358,23 @@ def compile_multipart_package(
             scene_hint=scene_desc or env_anchor,
         )
     else:
-        p1_veo = (
-            f"Format: {fmt['name']}. Clip Duration: 8 to 10 seconds. "
-            f"Subject Anchor & Avatar Lock: {char_desc}. 100% facial identity match, exact hairstyle, skin texture, and clothing consistency across parts. Natural hand holding prop without finger distortion or morphing. "
-            f"Environment Anchor & Scene Lock: {env_anchor}. 100% spatial and architectural consistency with user reference scene. Fixed background geometry with ZERO drifting, warping, or furniture morphing. "
-            f"{camera_directive_veo} "
-            f"Action: ACTION AND DIALOGUE START IMMEDIATELY AT 00:00.00 WITH ZERO DELAY. Speaker begins speaking in first 0.05s. "
-            f"STRICTLY NO on-screen text, NO subtitles, NO captions. "
-            f"{p1_action_veo} "
-            f"{p1_voice_directive}"
+        p1_veo = build_compact_flow_prompt(
+            part_num=1,
+            fmt_name=fmt["name"],
+            char_desc=char_desc,
+            env_anchor=env_anchor,
+            camera=compact_camera,
+            action=p1_action_veo,
+            audio=f"{hook['audio_cue']}",
+            voice=p1_voice,
+            script_line=p1_script,
+            is_final_loop=(parts == 1 and infinite_loop),
+            p1_lead_in="",
         )
 
     p1_higgs = (
         f"[Model: Gemini Omni / Veo 3.1 / Higgsfield Seedance] "
-        f"[Part: 1 of {parts} (8-10s)] "
+        f"[Part: 1 of {parts} ({p1_target_sec}s)] "
         f"[Format: {fmt['name']}] "
         f"[Subject: Locked Avatar {char_desc}] "
         f"[Scene Lock: 100% Fixed {env_anchor}] "
@@ -1135,14 +1384,16 @@ def compile_multipart_package(
 
     parts_list.append({
         "part_number": 1,
-        "target_duration": "8 - 10 saniye (Gemini Omni Kısıtı: Max 10s)",
+        "target_duration": duration_label(p1_target_sec, resolved_source_mode),
+        "target_clip_sec": p1_target_sec,
         "phase_name": "Kanca & Problem Tanımı (Pattern Interrupt & Pain Point)",
         "goal": "İlk 2 saniyede başparmağı durdurmak (Thumb-Stop), bilişsel açık yaratmak.",
         "script_line": p1_script,
         "word_count": p1_words,
-        "recommended_pace": "150 WPM (~8.5 saniye konuşma süresi, kesintisiz)",
+        "recommended_pace": f"150 WPM (~{p1_finish} saniye konuşma süresi, kesintisiz)",
         "google_flow_veo_prompt": p1_veo,
         "higgsfield_mcsl_prompt": p1_higgs,
+        "script_warnings": p1_warnings,
         "continuity_anchors": {
             "character": char_desc,
             "clothing": clothing_anchor,
@@ -1159,150 +1410,175 @@ def compile_multipart_package(
         }
     })
 
-    # --- PART 2 (08-10s - 16-20s) : Çözüm Demo & Sonsuz Döngü ---
+    # --- PART 2 (08s - 16s) : Çözüm Demo & Sonsuz Döngü ---
     if parts >= 2:
-        if custom_p2 and custom_p2.strip():
+        p2_is_final_loop = bool(parts == 2 and infinite_loop)
+        p2_warnings = []
+        p2_custom = bool(custom_p2 and custom_p2.strip())
+        if p2_custom:
             p2_script = custom_p2.strip()
+            p2_warnings = check_custom_script(2, p2_script, max_words, is_final=(parts == 2), infinite_loop=infinite_loop)
         elif parts == 2:
             if infinite_loop:
+                bridge = f" {loop_bridge_phrase}"
+                # Richest line first; pick_line keeps the first one that fits one 8 s clip with the bridge.
                 if p_type == "influencer_creator":
-                    p2_base = f"İşte bu yüzden ben her gün bu sistemi uyguluyorum. Siz de profilimdeki bağlantıdan ücretsiz rehberi inceleyin!"
+                    p2_candidates = [
+                        "İşte bu yüzden her gün bu sistemi uyguluyorum. Ücretsiz rehber profilimdeki bağlantıda!" + bridge,
+                        "Ücretsiz rehber profilimdeki bağlantıda!" + bridge,
+                    ]
                 elif p_type == "saas_web":
-                    p2_base = f"{name} ile tüm iş akışınızı dakikalar içinde otomatikleştirin. {name}'ı hemen ücretsiz deneyin!"
+                    p2_candidates = [
+                        f"{name} şunu yapıyor: {vp_spoken}. Hemen ücretsiz deneyin!" + bridge if vp_spoken else "",
+                        f"{name} şunu yapıyor: {vp_spoken}. Hemen deneyin!" + bridge if vp_spoken else "",
+                        f"{name} ile tüm iş akışınızı dakikalar içinde otomatikleştirin. {name_acc} hemen ücretsiz deneyin!" + bridge,
+                        f"{name} iş akışınızı dakikalar içinde otomatikleştirir. Hemen deneyin!" + bridge,
+                        f"{name_acc} hemen deneyin!" + bridge,
+                    ]
                 elif p_type == "automotive":
-                    p2_base = f"{name} gizli riskleri saniyeler içinde eler. {name}'ı hemen ücretsiz indirin!"
+                    p2_candidates = [
+                        f"{name} gizli riskleri saniyeler içinde eler. {name_acc} hemen ücretsiz indirin!" + bridge,
+                        f"{name} gizli riskleri saniyeler içinde eler. Hemen indirin!" + bridge,
+                        f"{name_acc} hemen indirin!" + bridge,
+                    ]
                 else:
-                    p2_base = f"{name} ile {clean_vp} artık saniyeler içinde mümkün. {name}'ı hemen ücretsiz deneyin!"
-
-                p2_script = f"{p2_base} {loop_bridge_phrase}"
-                p2_w = count_words(p2_script)
-                if p2_w < 18:
-                    if p_type == "influencer_creator":
-                        p2_script = f"İşte tam bu yüzden ben yıllardır bu yöntemi uyguluyorum. Siz de hemen profilimdeki rehberden başlayın! {loop_bridge_phrase}"
-                    elif p_type == "saas_web":
-                        p2_script = f"{name} yapay zeka ile tüm işlerinizi otomatikleştirip zaman kazandırır. Hemen ücretsiz deneyin! {loop_bridge_phrase}"
-                    else:
-                        p2_script = f"{name} yapay zeka ile tüm zorlukları tek tıkla çözer. {name}'ı hemen ücretsiz deneyin! {loop_bridge_phrase}"
-                elif p2_w > 24:
-                    words = p2_script.split()
-                    p2_script = " ".join(words[:24])
+                    verb = _TRY_VERB.get(p_type, "hemen ücretsiz deneyin")
+                    p2_candidates = [
+                        f"{name} şunu yapıyor: {vp_spoken}. {verb[:1].upper() + verb[1:]}!" + bridge if vp_spoken else "",
+                        f"{name} şunu yapıyor: {vp_spoken}. Hemen deneyin!" + bridge if vp_spoken else "",
+                        f"{name} ile en sıkıcı iş artık saniyeler içinde bitiyor. {name_acc} {verb}!" + bridge,
+                        f"{name} ile en sıkıcı iş saniyeler içinde biter. Hemen deneyin!" + bridge,
+                        f"{name_acc} {verb}!" + bridge,
+                        f"{name_acc} hemen deneyin!" + bridge,
+                    ]
             else:
+                # Clean ending: the closing line must carry an explicit comment/save CTA (audit Law 7).
+                cta = clean_cta_lines(p_type, name, name_acc)
                 if p_type == "influencer_creator":
-                    p2_script = f"Ben tüm bu yöntemi adım adım profilimdeki linke ekledim. Hemen kaydedip uygulamaya başlayabilirsiniz!"
+                    p2_candidates = [
+                        "Tüm yöntemi adım adım anlattım. Videoyu kaydedin; aşağıya SİSTEM yazmanız yeterli, linki göndereyim.",
+                        *cta,
+                    ]
                 elif p_type == "automotive":
-                    p2_script = f"{name} ile tek tuşla tüm geçmişi ve gizli riskleri saniyeler içinde cebinize indirin. Hemen ücretsiz indirin!"
+                    p2_candidates = [
+                        f"{name} gizli riskleri saniyeler içinde eler. Aşağıya {name} yazmanız yeterli, linki göndereyim.",
+                        *cta,
+                    ]
                 else:
-                    p2_script = f"{name} ile tek tuşla tüm süreci saniyeler içinde cebinize indirin. Hemen ücretsiz deneyin!"
+                    p2_candidates = [
+                        f"{name} şunu yapıyor: {vp_spoken}. Aşağıya {name} yazmanız yeterli, bağlantıyı göndereyim." if vp_spoken else "",
+                        f"{name} ile tüm süreç saniyeler içinde biter. Aşağıya {name} yazmanız yeterli, bağlantıyı göndereyim.",
+                        *cta,
+                    ]
+            p2_script = pick_line(p2_candidates, template_budget, is_final_loop=p2_is_final_loop)
         else:
-            # parts >= 3
+            # parts >= 3: product reveal (the short value proposition is spoken here when it fits)
+            vp_reveal = f"İşte tam burada {name} devreye giriyor: {vp_spoken}." if vp_spoken else ""
             if p_type == "influencer_creator":
-                p2_script = f"İşte tam burada asıl püf nokta devreye giriyor. Doğru stratejiyi kurduğunuzda her şey kendiliğinden akmaya başlıyor."
+                p2_candidates = [
+                    "İşte tam burada asıl püf nokta devreye giriyor. Doğru stratejiyi kurduğunuzda her şey kendiliğinden akmaya başlıyor.",
+                ]
             elif p_type == "saas_web":
-                p2_script = f"İşte tam burada {name} devreye giriyor. Tek bir tıkla tüm karmaşık verileri ve analizleri saniyeler içinde önünüze getiriyor."
+                p2_candidates = [
+                    vp_reveal,
+                    f"İşte tam burada {name} devreye giriyor. Tek bir tıkla tüm karmaşık verileri saniyeler içinde önünüze getiriyor.",
+                ]
             elif p_type == "automotive":
-                p2_script = f"İşte tam burada {name} devreye giriyor. Tek bir tuşla aracın tüm hasar geçmişini, tramerini ve piyasa değerini saniyeler içinde önünüze getiriyor."
+                p2_candidates = [
+                    f"İşte tam burada {name} devreye giriyor. Tek bir tuşla aracın hasar geçmişini ve piyasa değerini saniyeler içinde getiriyor.",
+                ]
             else:
-                p2_script = f"İşte tam burada {name} devreye giriyor. Tek bir tuşla tüm süreci optimize ederek en iyi sonucu saniyeler içinde önünüze getiriyor."
+                p2_candidates = [
+                    vp_reveal,
+                    f"İşte tam burada {name} devreye giriyor. Tek dokunuşla tüm süreci toparlayıp sonucu saniyeler içinde önünüze getiriyor.",
+                    f"İşte tam burada {name} devreye giriyor. Sonucu saniyeler içinde önünüze getiriyor.",
+                ]
+            if p_type in ("saas_web", "automotive"):
+                p2_candidates.append(f"İşte tam burada {name} devreye giriyor. Sonucu saniyeler içinde önünüze getiriyor.")
+            p2_script = pick_line(p2_candidates, template_budget)
 
+        if p2_is_final_loop and not p2_custom:
+            p2_script = _apply_loop_tail(p2_script)
         p2_words = count_words(p2_script)
+        p1_lead_in = first_sentence(p1_script)
+        p2_safe, _ = sanitize_flow_dialogue_for_safety(p2_script)
+        p2_target_sec, p2_finish = estimate_clip_duration_sec(p2_safe, is_final_loop=p2_is_final_loop)
 
-        loop_veo_directive = ""
-        loop_audio_context_p2 = ""
-        if parts == 2 and infinite_loop:
-            if p2_script.endswith("."):
-                p2_script = p2_script[:-1] + "--"
-            elif not (p2_script.endswith("--") or p2_script.endswith("?") or p2_script.endswith("...")):
-                p2_script = p2_script + "--"
-
-            p1_lead_in = p1_script.split('.')[0].strip() if '.' in p1_script else p1_script[:60].strip()
-            p2_last_words = " ".join(p2_script.replace("--", "").split()[-3:]).rstrip(".,?!")
-            loop_audio_context_p2 = (
-                f"CRITICAL AUDIO CONTEXT & INTONATION RULE: This clip forms an INFINITE LOOP. "
-                f"The final words \"{p2_last_words}--\" DO NOT END THE SENTENCE. They are an unfinished dependent clause "
-                f"directly connected to Part 1 opening line: \"{p1_lead_in}\". "
-                f"Vocal Cadence: On \"{p2_last_words}\", DO NOT DROP PITCH. Maintain a rising, suspended comma intonation "
-                f"with anticipation, as if about to immediately deliver the next sentence without concluding breath. "
-            )
-            loop_veo_directive = (
-                " In the final 1.5 seconds, subject smoothly resets posture, arms, and camera eye-contact "
-                "to the exact center-framed neutral position of Part 1 Frame 0 (SSIM >= 0.85 loop anchor). "
-                "Native audio tail has a 30ms anti-pop zero-crossing fade leading seamlessly into Part 1 Frame 0 sub-bass thump."
-            )
-
-        safe_p2_speech, _ = sanitize_flow_dialogue_for_safety(p2_script)
         if voice_clone and voice_clone.strip():
-            p2_voice_directive = f"Voice Source (STRICT RULE): MANDATORY USE of {voice_clone.strip()} avatar voice clone. EXACT MATCH same cloned voice from Part 1. Dialogue by {voice_clone.strip()}: '{safe_p2_speech}'."
-        elif p_type == "influencer_creator":
-            p2_voice_directive = f"Acoustic & Voice Lock: STRICT RULE: EXACT MATCH avatar voice from Part 1 ({v_lock}). Zero vocal timbre shift, zero pitch drifting, 100% voice identity continuity. Native audio: Warm vocal presence, crisp room acoustics. Speech delivery: '{safe_p2_speech}'."
+            p2_voice = f"Voice: {voice_clone.strip()} voice clone only, the same cloned voice as Part 1."
         else:
-            p2_voice_directive = f"Native audio: {archetype['audio'].format(name=name)}. Speech delivery: '{safe_p2_speech}'."
+            p2_voice = f"Voice: {v_lock}, same voice as Part 1."
 
         if scene_ref and scene_ref.strip():
-            p1_lead_for_loop = p1_script.split('.')[0].strip() if '.' in p1_script else p1_script[:60].strip()
             p2_veo = build_clean_scene_ref_flow_prompt(
                 part_num=2, total_parts=parts, scene_ref=scene_ref, voice_clone=voice_clone or "@Me",
                 action_summary="",
-                script_line=p2_script, is_final_loop=(parts == 2 and infinite_loop), p1_lead_in=p1_lead_for_loop,
+                script_line=p2_script, is_final_loop=p2_is_final_loop, p1_lead_in=p1_lead_in,
                 scene_hint=scene_desc or env_anchor,
             )
             p2_higgs = (
                 f"[Model: Omni 1.2 Flash / Veo 3.1 / Higgsfield Seedance] "
-                f"[Part: 2 of {parts} (8s)] [SceneRef: {scene_ref}] [Action: Expressive step-one explanation]."
+                f"[Part: 2 of {parts} ({p2_target_sec}s)] [SceneRef: {scene_ref}] [Action: Expressive step-one explanation]."
             )
         elif p_type == "influencer_creator":
-            p2_loop_posture = (
-                " In the final 1.5 seconds, subject smoothly resets posture, head, and camera eye-contact to the exact center-framed neutral position of Part 1 Frame 0 (SSIM >= 0.85 loop anchor)."
-                if (parts == 2 and infinite_loop) else ""
-            )
-            p2_veo = (
-                f"Format: {fmt['name']}. Clip Duration: 8 to 10 seconds. "
-                f"Subject Anchor & Avatar Lock: EXACT MATCH {char_desc}. Same clothing, same hair, same face as Part 1. "
-                f"Environment Anchor & Scene Lock: EXACT MATCH {env_anchor}. Same lighting, same furniture and fixed room architecture as Part 1. Zero background drift. "
-                f"{camera_directive_veo} "
-                f"Action: Continues seamlessly from Part 1 end frame. STRICTLY NO on-screen text, NO subtitles, NO captions. Creator speaks with high enthusiasm and warmth, turning head naturally while maintaining eye contact with camera. "
-                f"Subject looks directly at camera with broad confident smile.{p2_loop_posture}{loop_veo_directive} "
-                f"{loop_audio_context_p2}{p2_voice_directive}"
+            p2_veo = build_compact_flow_prompt(
+                part_num=2,
+                fmt_name=fmt["name"],
+                char_desc=char_desc,
+                env_anchor=env_anchor,
+                camera=compact_camera,
+                action="Explains with warmth and enthusiasm, natural head turns, steady eye contact.",
+                audio="Warm vocal presence, crisp room acoustics.",
+                voice=p2_voice,
+                script_line=p2_script,
+                is_final_loop=p2_is_final_loop,
+                p1_lead_in=p1_lead_in,
             )
             p2_higgs = (
                 f"[Model: Gemini Omni / Veo 3.1 / Higgsfield Seedance] "
-                f"[Part: 2 of {parts} (8-10s)] "
+                f"[Part: 2 of {parts} ({p2_target_sec}s)] "
                 f"[Format: {fmt['name']}] "
                 f"[Subject: Locked Avatar from Part 1 ({char_desc})] "
                 f"[Scene Lock: EXACT MATCH {env_anchor}] "
                 f"[Camera: {camera_directive_higgs}] "
-                f"[Action: Breaks down solution passionately, smiles warmly at lens.{' Resets posture to Part 1 Frame 0 neutral pose in last 1.5s for loop' if (parts == 2 and infinite_loop) else ''}]."
+                f"[Action: Breaks down solution passionately, smiles at lens.{' Resets posture to Part 1 Frame 0 neutral pose in last 1.5s for loop' if p2_is_final_loop else ''}]."
             )
         else:
-            p2_veo = (
-                f"Format: {fmt['name']}. Clip Duration: 8 to 10 seconds. "
-                f"Subject Anchor: EXACT MATCH {char_desc}. Same clothing, hair and beard as Part 1. "
-                f"Environment Anchor & Scene Lock: EXACT MATCH {env_anchor}. "
-                f"{camera_directive_veo} "
-                f"Action: Continues seamlessly from Part 1 end frame. Subject's thumb taps the primary action button on {name} UI. "
-                f"{archetype['hardware_screen'].format(name=name)}. {archetype['metaphor'].format(name=name)}. "
-                f"Subject looks back up at camera with triumphant relief and broad confident smile.{loop_veo_directive} "
-                f"{loop_audio_context_p2}{p2_voice_directive}"
+            p2_veo = build_compact_flow_prompt(
+                part_num=2,
+                fmt_name=fmt["name"],
+                char_desc=char_desc,
+                env_anchor=env_anchor,
+                camera=compact_camera,
+                action=f"Thumb taps the main button on the {name} screen. {archetype['metaphor'].format(name=name)}.",
+                audio="",
+                voice=p2_voice,
+                script_line=p2_script,
+                is_final_loop=p2_is_final_loop,
+                p1_lead_in=p1_lead_in,
             )
             p2_higgs = (
                 f"[Model: Gemini Omni / Veo 3.1 / Higgsfield Seedance] "
-                f"[Part: 2 of {parts} (8-10s)] "
+                f"[Part: 2 of {parts} ({p2_target_sec}s)] "
                 f"[Format: {fmt['name']}] "
                 f"[Subject: Locked character from Part 1 ({char_desc})] "
                 f"[Scene Lock: EXACT MATCH {env_anchor}] "
                 f"[Camera: {camera_directive_higgs}] "
-                f"[Action: Taps {name} UI button, screen emits confirmation glow, subject smiles directly at lens.{' Resets posture to Part 1 Frame 0 neutral pose in last 1.5s for loop' if (parts == 2 and infinite_loop) else ''}]."
+                f"[Action: Taps {name} UI button, screen emits confirmation glow, subject smiles directly at lens.{' Resets posture to Part 1 Frame 0 neutral pose in last 1.5s for loop' if p2_is_final_loop else ''}]."
             )
 
         parts_list.append({
             "part_number": 2,
-            "target_duration": "8 - 10 saniye (Gemini Omni Kısıtı: Max 10s)",
+            "target_duration": duration_label(p2_target_sec, resolved_source_mode),
+            "target_clip_sec": p2_target_sec,
             "phase_name": "Ürün Sihri & Çözüm Demo" if parts > 2 else "Çözüm & Sonsuz Döngü (Final)",
             "goal": f"Temel değer önerisini ({value_prop}) canlı rahatlama ve çözüm anıyla göstermek.",
             "script_line": p2_script,
             "word_count": p2_words,
-            "recommended_pace": "150 WPM (~8.5 saniye konuşma süresi)",
+            "recommended_pace": f"150 WPM (~{p2_finish} saniye konuşma süresi)",
             "google_flow_veo_prompt": p2_veo,
             "higgsfield_mcsl_prompt": p2_higgs,
+            "script_warnings": p2_warnings,
             "continuity_anchors": {
                 "character": char_desc,
                 "clothing": clothing_anchor,
@@ -1315,10 +1591,10 @@ def compile_multipart_package(
             "action_handoff": {
                 "start_frame_action": "Part 1'in bittiği el ve vücut açısından pürüzsüz devam eder (Instant Match-cut).",
                 "end_frame_action": ("Son 1.5 saniyede Part 1 Frame 0'daki nötr göğüs hizası duruşuna ve bakışına geri döner (Kusursuz Sonsuz Döngü Köprüsü)."
-                                     if (parts == 2 and infinite_loop)
+                                     if p2_is_final_loop
                                      else "Karakter kameraya tebessümle bakar ve takip/aksiyon çağrısında bulunur."),
                 "match_cut_note": ("Part 2 kapanış sorusu ('" + loop_bridge_phrase + "'), doğrudan Part 1'in ilk repliğine sentaktik ve lirik olarak ulanır (APV > %115 hedefi)."
-                                    if (parts == 2 and infinite_loop)
+                                    if p2_is_final_loop
                                     else "Part 2 tamamlandığında video-edit motorunda 30ms ses miksiyle Part 1'e ulanır.")
             }
         })
@@ -1372,10 +1648,14 @@ def compile_multipart_package(
                 scene_ref=scene_ref,
                 voice_clone=voice_clone,
                 resolved_source_mode=resolved_source_mode,
+                v_lock=v_lock,
+                max_words=max_words,
             )
         )
 
-    total_est_seconds = f"{parts * 8} - {parts * 10} saniye"
+    for entry in parts_list:
+        script_warnings.extend(entry.get("script_warnings", []))
+    total_est_seconds = f"~{sum(int(e.get('target_clip_sec') or 8) for e in parts_list)} saniye"
 
     return {
         "product_name": name,
@@ -1397,7 +1677,8 @@ def compile_multipart_package(
         "target_engine": engine,
         "parts_count": parts,
         "total_estimated_duration": total_est_seconds,
-        "gemini_omni_compliance": "STRICT 8-10s PER CLIP LIMIT ENFORCED (Omni 1.2 Flash / Veo 3.1)",
+        "gemini_omni_compliance": "PER-CLIP DURATION FROM SPOKEN SYLLABLES (6-9s, Omni 1.2 Flash / Veo 3.1 max 10s)",
+        "script_warnings": script_warnings,
         "character_profile": char_desc,
         "hero_keyframe_image_prompt_flux_midjourney": hero_image_prompt,
         "blueprint_context": blueprint_context or {},
@@ -1407,7 +1688,7 @@ def compile_multipart_package(
         "voiceover_pacing_guidelines": {
             "tts_provider": "Google AI Studio / Gemini 3.8 Flash TTS (prebuilt or cloned voice)",
             "target_wpm": f"{int(blueprint_context['target_wpm'])} WPM (Blueprint Kalibreli)" if blueprint_context and blueprint_context.get("target_wpm") else "145 - 160 WPM (2.4 - 2.7 words/sec)",
-            "words_per_part_target": "18 - 24 kelime (8 - 10 saniyelik klip için matematiksel tavan)",
+            "words_per_part_target": f"16 - 20 kelime (8 saniyelik klip için üst sınır {max_words})",
             "first_word_latency": "< 0.25s (Dead-air ban)"
         }
     }
@@ -1416,11 +1697,11 @@ def format_markdown_output(data: dict) -> str:
     fmt = data["video_format_details"]
     est = data.get("edit_style_details", {}) or {}
     lines = [
-        f"# 🎬 Çok Parçalı (Multi-Part 8-10s) AI Video Prompt Paketi: {data['product_name']}",
+        f"# 🎬 Çok Parçalı (Multi-Part) AI Video Prompt Paketi: {data['product_name']}",
         f"**Ürün:** `{data['product_name']}` | **Kategori:** `{data['product_type']}` | **Format:** `{fmt['name']}` ({data['aspect_ratio']})",
         f"**Kurgu Rotası (`--edit-style`):** `{data.get('edit_style', 'talking_head_hud')}` — *{est.get('route_label', 'Broadcast HUD Talking-Head')}*",
         f"**Parça Sayısı:** `{data['parts_count']} Parça` | **Toplam Süre:** `{data['total_estimated_duration']}`",
-        f"**Gemini Omni Uyumluluğu:** 🟢 Her parça kesinlikle **8 - 10 saniye** aralığında sınırlandırılmıştır.",
+        f"**Gemini Omni Uyumluluğu:** 🟢 Her parçanın klip süresi konuşma uzunluğundan hesaplanır (6 - 9 saniye, üst sınır 10 sn); promptta istenen süre aşağıdaki parça süresiyle aynıdır.",
         f"**Sonsuz Döngü (Infinite Loop):** {'🟢 Aktif (' + data['loop_archetype'] + ')' if data['infinite_loop'] else '🔴 Devre Dışı'}",
         f"**Karakter Çapası:** *{data['character_profile']}*",
         "",
@@ -1434,7 +1715,13 @@ def format_markdown_output(data: dict) -> str:
         "",
         "---",
         "",
-        f"## 🧩 2. Çok Parçalı Üretim Kılavuzu ({data['parts_count']} Parça / 8-10s)",
+    ]
+    if data.get("script_warnings"):
+        lines.append("> ⚠️ **Senaryo uyarıları:**")
+        lines.extend(f"> - {w}" for w in data["script_warnings"])
+        lines.append("")
+    lines += [
+        f"## 🧩 2. Çok Parçalı Üretim Kılavuzu ({data['parts_count']} Parça)",
         f"> **ÖNEMLİ KURAL:** Gemini Omni Video'da her parçayı aşağıdaki promptlarla tek tek üretin. Çıkan videoları `projects/{data['product_name']}/part1.mp4`, `part2.mp4` olarak kaydedin.",
         ""
     ]
@@ -1606,6 +1893,9 @@ def main():
         closing_mode=args.closing_mode,
         custom_parts=custom_parts_map,
     )
+
+    for warn in data.get("script_warnings", []):
+        print(f"⚠️ [SENARYO] {warn}", file=sys.stderr)
 
     if args.json:
         output_text = json.dumps(data, indent=2, ensure_ascii=False)

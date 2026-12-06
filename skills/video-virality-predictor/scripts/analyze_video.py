@@ -8,7 +8,9 @@ Upgrades through v3.0:
   * Upper-Center Hook Focal-Zone Saliency (Y: 12%..56%, X: 14%..86% at 0.0s & 0.8s) -> catches EMPTY_HOOK_FOCAL_ZONE!
   * Verbal Hook Compression (first sentence <= 12w) & Sawtooth Re-Hook Cadence audit.
   * Audio Dynamic Contrast (0.5s sliding RMS p90-p10 spread) -> distinguishes cinematic build-up/silence drops vs flat voice.
-  * Calibrated `predicted_skip_rate_pct` & `predicted_3s_hold_pct` aligned with real-world Reels skip telemetry.
+  * Heuristic `predicted_skip_rate_pct` & `predicted_3s_hold_pct`: linear formulas over the hook score with
+    hand-set bounds; not fitted to platform data (only the composite weights can be calibrated, via
+    `orchestrate.py calibrate --apply` once real metrics are logged).
 - Multi-Modal Infinite Loop Engine: Optical SSIM (full + CTA-masked core) + Acoustic Tail Ramp Continuity.
 - 40-Point Semantic Retention Checklist + First-2s Jargon & Mechanism CTA Guard + Dynamic guardrails.json & Bayesian Calibration.
 - Automatic project script discovery (script.txt, prompts.json, composition/dialogue.json, prompts.md).
@@ -857,7 +859,7 @@ def _measure_audio_dynamic_contrast(video_path: str) -> dict:
 
 def audit_skip_rate_and_hook_channels(keyframes_dict, video_path, duration, script_text="", has_audio=True):
     """
-    v3.0.0 Honest 4-Channel Skip-Rate Audit (calibrated on real Reels viral benchmarks):
+    v3.0.0 Honest 4-Channel Skip-Rate Audit (heuristic thresholds, not fitted to platform data):
       1+2. Visual + Text Hook Focal Zone (Y: 12%..56%, X: 14%..86% at 0.0s and 0.8s)
       3.   Verbal Hook Compression (first sentence <= 12 words) & Sawtooth Re-Hook Cadence
       4.   Audio Dynamic Contrast (0.5s RMS spread for risers/music/silence drops)
@@ -945,7 +947,7 @@ def compute_advanced_virality_score(meta, loudness, silence, cuts, motion, loop,
     is_vertical = meta.get("is_9_16_vertical", meta.get("is_9_16", False))
     format_score = 100 if is_vertical else 35
 
-    # 2. Honest 4-Channel Hook Saliency & Velocity Score (0 - 1.5s) — v3.0 calibrated
+    # 2. Honest 4-Channel Hook Saliency & Velocity Score (0 - 1.5s) — v3.0 heuristic
     hook_score = 68
     if silence["dead_air_at_start"]:
         hook_score -= 30
@@ -1060,7 +1062,7 @@ def compute_advanced_virality_score(meta, loudness, silence, cuts, motion, loop,
         (format_score * float(weights["format_aspect_ratio_score"]))
     )
 
-    # 8. ByteDance-Style Debiased Retention, Honest 3s Skip Rate & Platform Predictions
+    # 8. Heuristic APV, 3s hold / skip-rate and platform estimates (hand-set factors, not calibrated)
     if duration <= 15:
         base_apv_factor = 1.25
     elif duration <= 35:
@@ -1079,7 +1081,7 @@ def compute_advanced_virality_score(meta, loudness, silence, cuts, motion, loop,
     if retention and retention.get("has_cascading_loops"):
         pred_apv = min(145, int(pred_apv * 1.10))
 
-    # Honest Instagram Reels 3s Hold & Skip Rate Calibration
+    # Heuristic Instagram Reels 3s hold & skip-rate estimate (linear in hook_score; not calibrated)
     focal_adj = 6.0 if focal_status == "STRONG" else (-10.0 if focal_status == "EMPTY_HOOK_FOCAL_ZONE" else 0.0)
     audio_adj = 4.0 if ac_status == "CINEMATIC_DYNAMIC" else (-3.0 if ac_status == "FLAT_AUDIO_ENVELOPE" else 0.0)
     pred_3s_hold = round(max(22.0, min(78.0, (hook_score * 0.68) + focal_adj + audio_adj)), 1)

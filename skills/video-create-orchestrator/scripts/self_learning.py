@@ -1575,8 +1575,10 @@ def rewrite_prompt_for_retry(
     dialogue_header = split_match.group(0).strip() if split_match else "Exact verbatim Turkish dialogue:"
     if split_match:
         prose = repaired_prompt[: split_match.start()].rstrip()
+        prompt_dialogue = repaired_prompt[split_match.end():].strip()
     else:
         prose = repaired_prompt
+        prompt_dialogue = ""
 
     cleaned_prose, action_fixes = sanitize_action_summary(prose, guardrails=gr)
     if action_fixes:
@@ -1590,10 +1592,16 @@ def rewrite_prompt_for_retry(
             if pat and re.search(pat, prose, flags=re.IGNORECASE):
                 prose = re.sub(pat, "", prose, flags=re.IGNORECASE)
                 applied_fixes.append(f"stripped_room_word: [{rule.get('id')}]")
-        lock_add = "NEVER zoom tighter, NEVER pan up, NEVER rotate framing, NEVER invent extra items."
+        # Never contradict a zoom the prompt itself asks for ('crash zoom', 'push-in', 'punch-in').
+        has_intended_zoom = bool(re.search(r"\b(?:crash\s+zoom|zoom\s+into|push-?in|punch-?in|pull-?out)\b", prose, flags=re.IGNORECASE))
+        lock_add = (
+            "NEVER pan up, NEVER rotate framing, NEVER invent extra items."
+            if has_intended_zoom
+            else "NEVER zoom tighter, NEVER pan up, NEVER rotate framing, NEVER invent extra items."
+        )
         if "never pan up" not in prose.lower():
             prose = prose.rstrip(". ") + ". " + lock_add
-            applied_fixes.append("hardened_visual_lock: added NEVER zoom tighter / NEVER pan up / NEVER invent extra items")
+            applied_fixes.append("hardened_visual_lock: added NEVER pan up / NEVER invent extra items" + ("" if has_intended_zoom else " / NEVER zoom tighter"))
 
     # 5. Character identity drift hardening (Learning #31)
     if "CHARACTER_IDENTITY_DRIFT_OR_VISION_FAIL" in codes:
@@ -1616,11 +1624,24 @@ def rewrite_prompt_for_retry(
             prose = prose.rstrip(". ") + ". " + lag_add
             applied_fixes.append("hardened_onset_lock: enforced 00:00.00 Frame 0 zero-delay start")
 
+    # 8. Guardrail clauses the prompt must always carry (e.g. 'STRICTLY NO on-screen text'); idempotent.
+    for clause in fp.get("required_clauses", []):
+        if clause and clause.lower() not in prose.lower() and clause.lower() not in repaired_prompt.lower():
+            add = "STRICTLY NO on-screen text, NO subtitles, NO captions." if clause.lower() == "strictly no on-screen text" else clause.rstrip(". ") + "."
+            prose = prose.rstrip(". ") + ". " + add
+            applied_fixes.append(f"required_clause_added: '{clause}'")
+
     prose = re.sub(r"[ \t]{2,}", " ", prose).strip()
-    if split_match or repaired_dialogue:
+    if split_match:
         sep = "\n" if "\n" in prose else " "
-        repaired_prompt = f'{prose}{sep}{dialogue_header} "{repaired_dialogue}"'
+        dialogue_text = f'"{repaired_dialogue}"' if repaired_dialogue else prompt_dialogue
+        repaired_prompt = f"{prose}{sep}{dialogue_header} {dialogue_text}"
     else:
+        # Legacy prompts carry the dialogue inline ("Speech delivery: '...'"): swap it in place instead of
+        # appending a second copy under a new header.
+        inline_before = lint_and_sanitize_flow_dialogue(orig_dialogue, apply_safe_rewrites=False, guardrails=gr)[0]
+        if repaired_dialogue and inline_before and inline_before != repaired_dialogue and inline_before in prose:
+            prose = prose.replace(inline_before, repaired_dialogue)
         repaired_prompt = prose
 
     return {

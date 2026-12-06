@@ -15,6 +15,8 @@ Herhangi bir ürün (SaaS, mobil uygulama, fiziksel e-ticaret, fintech, eğitim 
 
 > **Önemli Model Güncellemesi (Kasım 2026):** Google Flow varsayılan video modeli artık **`Omni 1.2 Flash`**'tır (`Omni 1.1 Flash`, `Veo 3.1 Fast/Quality` 5 Aralık 2026 itibarıyla kaldırılıyor; yedek model olarak `Veo 3.1 - Lite` mevcuttur). `--output .../prompts.md` verildiğinde aynı klasöre otomatik olarak `prompts.json` manifesti yazılır ve `--blueprint <blueprint.json>` ile `/video-analyze` çıktısından ritim/süre doğrudan miras alınabilir.
 
+> **Kullanıcı profili:** `/video-create-goal` çalıştırıldıysa repo kökündeki git dışı `workspace/profile/active-creative-defaults.md` dosyasını (ve `workspace/profile/workspace_profile.json`) önce oku; marka, dil ve CTA varsayılanları oradadır. Bu dosyalar kullanıcıya özeldir: içeriklerini `skills/` altına kopyalama.
+
 ---
 
 ## ⚡ Kritik Entegrasyon Kuralı: Part 1 Retorik Pivot Köprüsü
@@ -111,7 +113,7 @@ Yapay zeka karakterinin "donuk/mumya gibi" kalmasını ve sentetik yapaylığın
 
 ## 🎯 Üretim Kuralları (Constraints)
 
-1. **Parça Süresi (`Omni 1.2 Flash` = 8.04s Sert Tavan):** Her klip bağımsız 8 - 10s olarak kurgulanır; Google Flow `Omni 1.2 Flash` klipleri kesin `8.04s` olduğu için tüm konuşma `07.5s` öncesinde bitmelidir.
+1. **Parça Süresi (`Omni 1.2 Flash` = 8.04s Sert Tavan):** Her klibin süresi konuşmanın hecelerinden hesaplanır (`estimate_clip_duration_sec`, 6–9 s); Flow promptunda istenen süre ile `prompts.md`'deki parça süresi aynı sayıdır. Google Flow `Omni 1.2 Flash` klipleri kesin `8.04s` olduğu için tüm konuşma `07.5s` öncesinde bitmelidir.
 2. **150–155 WPM & Kelime/Hece Takas Denkliği:** Her 8.04s klip için hedef **18–20 kelime** (sert üst sınır `21`). Revizyon sırasında bir ifade değiştirilirken hem kelime sayısı hem hece yükü dengelenir (`API parası ödemeden` [10 hece] → `ekstra para harcamadan` [8 hece]).
 3. **İlk 2 Saniyede Sıfır Jargon & Telaffuz Koruması:** Part 1'in ilk ~8 kelimesinde `/komut`, repo adı veya İngilizce teknik kısaltma (`API`, `CLI`, `SDK`, `JSON`) geçmez; böylece hem yazılımcı dışı izleyici kaybedilmez hem de Frame 0'da AI ses modelinin İngilizce kısaltmayı yanlış okuma riski sıfırlanır.
 4. **00:00 Anlık Eylem & Reklam Körlüğünü Kırma Direktifi (v3.0 Skip-Rate Kalkanı):**
@@ -119,6 +121,8 @@ Yapay zeka karakterinin "donuk/mumya gibi" kalmasını ve sentetik yapaylığın
    - **Steril Sabit Duvar Yasağı (Anti-Banner-Blindness):** Part 1 açılışında konuşmacı elleri önde sabit beklemek yerine **ilk 1 saniyede organik hareketle** girer: ya üst-orta odak bölgesindeki görsel grafiğe/başlığa doğru yukarı işaret ederek (*"gently raising one hand toward the space above his head while speaking energetically"* — dikkat: `pointing downward` yasak, üst alana doğal vurgu güvenli!), ya gerçek çalışma ortamında hafif öne eğilerek ya da elinde somut bir nesneyle (mikrofon/telefon) açılış yapar.
    - **Ses Açılışı:** Part 1 `0.00s`'de post-prodüksiyonda yalnızca insan sesini örtmeyen düşük frekanslı `<240Hz` `hook_sub_hit.wav` (`-16 dBFS`) + tırmanan `buildup` müzik zemini eklenir; ağır patlamalar ve `tonal_riser` ilk görsel kırılmada (`1.5–4.0s`) ateşlenir.
 5. **Süreklilik Çapaları:** Karakter yüzü, kıyafeti, mekan ışığı yalnızca `@<SahneRef>` üzerinden sabitlenir; oda objeleri metinde tekrar tarif edilmez.
+6. **Varsayılan Senaryo Şablonu (özel metin verilmediğinde):** Her replik izleyiciye söylenen tam bir Türkçe cümledir (kurgu/yönetmen notu yok), 21 kelimelik bütçenin altında kalır ve marka adı ünlü uyumu + kaynaştırma harfiyle çekimlenir (`Rafta'yı`, `Masrafo'yu`, `Notion'u`, `Kahve Dünyası'nı`). Değer önerisi en fazla 7 kelimeyse Part 2'de söylenir; daha uzunsa diyaloğa yapıştırılmaz ve plan bir `script_warnings` uyarısı verir. `--scene-ref` olmayan yolda da Flow promptları kompakttır (`STRICTLY NO on-screen text` cümlesi + `Exact verbatim Turkish dialogue:` başlığı, ~1050 karakter sınırı).
+7. **Özel Metin Birebir Kullanılır:** `--custom-pN` / `--hook-text` / `--custom-parts-json` metinleri değiştirilmez (cümle eklenmez, kesilmez, döngü `--` işareti eklenmez); bütçe dışı uzunluk veya döngü köprüsü eksikliği `prompts.json -> project.script_warnings` ve `prompts.md` içinde uyarı olarak raporlanır.
 
 ---
 

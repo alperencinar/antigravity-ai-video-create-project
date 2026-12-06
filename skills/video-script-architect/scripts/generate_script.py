@@ -105,6 +105,12 @@ TECH_CALQUE_PATTERNS = [
     (r"kurulum\s+komutunu\s+[çc]al[ıi][şs]t[ıi]r", "High perceived technical friction — describe the effortless user action instead of running setup commands."),
 ]
 
+# Policy-safe comment CTA learned in Video 46 (#61): "aşağıya <X> yazman yeterli" instead of "yoruma <X> yaz".
+COMMENT_BELOW_CTA_PATTERN = re.compile(
+    r"\başağıya\s+['\"]?([A-Za-zÇĞİÖŞÜçğıöşü0-9_-]{2,15})[^.!?\n]{0,40}?\byaz",
+    re.IGNORECASE,
+)
+
 LOOP_BRIDGE_PATTERN = re.compile(
     r"(?:böylece|bu\s+sayede|çünkü|işte\s+bu\s+yüzden|peki\s+nasıl\s+mı|peki\s+neden\s+mi)\s*(?:--|\.\.\.)?\s*$",
     re.IGNORECASE,
@@ -257,7 +263,11 @@ def audit_script_copy(
             continue
 
     # Law 4: Desire-Anchored CTA Keyword Check
-    cta_match = re.search(r"(?:yoruma|yorumlara|comment)\s+['\"]?([A-Za-zÇĞİÖŞÜçğıöşü0-9_-]{2,15})['\"]?", full_text, flags=re.IGNORECASE)
+    # Comment-keyword CTA: "yorumlara X yaz" or the Flow policy-safe form "aşağıya X yazman yeterli" (#61).
+    cta_match = (
+        re.search(r"(?:yoruma|yorumlara|comment)\s+['\"]?([A-Za-zÇĞİÖŞÜçğıöşü0-9_-]{2,15})['\"]?", full_text, flags=re.IGNORECASE)
+        or COMMENT_BELOW_CTA_PATTERN.search(full_text)
+    )
     cta_keyword = cta_match.group(1).upper() if cta_match else None
     if cta_keyword and cta_keyword in mech_cta_words:
         score -= 12
@@ -286,6 +296,7 @@ def audit_script_copy(
     has_loop_bridge = bool(LOOP_BRIDGE_PATTERN.search(parts[-1].strip()))
     has_explicit_cta = bool(
         cta_match
+        or COMMENT_BELOW_CTA_PATTERN.search(parts[-1])
         or re.search(
             r"\b(?:takip\s+et|kaydet|yorum|profil|follow|subscribe|comment|link|dm)\b",
             parts[-1],

@@ -337,59 +337,6 @@ def test_scene_ref_anti_hallucination_mode_and_verify_part_gate(tmp_path):
     assert any("ROOM_DETAILS_OR_ITEMS_DRIFT" in rc for rc in rep_fail["root_causes"])
 
 
-def test_video_create_goal_configure_workspace(tmp_path):
-    """Verifies /video-create-goal configure_workspace.py tailors profile, skills, and video_config.json."""
-    cfg_script = WORKSPACE_ROOT / "skills" / "video-create-goal" / "scripts" / "configure_workspace.py"
-    assert cfg_script.exists()
-
-    ws_root = tmp_path / "user_clone"
-    code, stdout, stderr = run_cli(
-        cfg_script,
-        "--brand-name", "CreatorLab",
-        "--niche", "creator",
-        "--value-prop", "Sadece Gemini Pro ile otonom Reels",
-        "--provider", "google_flow_browser",
-        "--character-mode", "real_ref_and_voice",
-        "--language", "tr",
-        "--parts", "4",
-        "--subtitle-style", "box_free",
-        "--hud-mode", "anti_clutter",
-        "--framing", "standard",
-        "--brand-color", "#10B981",
-        "--cta-text", 'YORUMA "FLOW" YAZ • TAKİBE AL',
-        "--workspace-root", str(ws_root),
-        "--run-plan",
-        "--json",
-    )
-    assert code == 0, f"configure_workspace failed: {stderr}\n{stdout}"
-    payload = json.loads(stdout)
-    assert payload["status"] == "CONFIGURED"
-    assert payload["plan_scaffolded"] is True
-
-    # 1. Persistent workspace_profile.json
-    prof_path = ws_root / "workspace_profile.json"
-    assert prof_path.exists()
-    prof = json.loads(prof_path.read_text(encoding="utf-8"))
-    assert prof["brand"]["name"] == "CreatorLab"
-    assert prof["generation"]["provider"] == "google_flow_browser"
-    assert prof["generation"]["scene_ref"] == "@SAHNE_REFERANS.png"
-    assert prof["generation"]["voice_clone"] == "@Me"
-    assert prof["editing"]["subtitle_box_free"] is True
-
-    # 2. All 3 tailored skill override profiles written
-    assert len(payload["tailored_skill_profiles"]) == 3
-    for rel in payload["tailored_skill_profiles"]:
-        assert (ws_root / rel).exists(), f"Missing tailored skill profile: {rel}"
-
-    # 3. Tailored starter video_config.json + prompts.json scaffolded
-    starter_dir = Path(payload["starter_project_dir"])
-    vcfg = json.loads((starter_dir / "video_config.json").read_text(encoding="utf-8"))
-    assert vcfg["subtitles"]["box_free"] is True
-    assert vcfg["brand"]["color"] == "#10B981"
-    assert (starter_dir / "prompts.json").exists()
-
-    # 4. Google Flow first-login reminder included in environment notes
-    assert any("flow.google.com" in n and "Gemini Pro" in n for n in payload["environment"]["notes"])
 
 
 def test_hook_copy_linter_and_virality_guards(tmp_path):

@@ -3,7 +3,7 @@ name: video-create-goal
 version: 1.0.0
 description: |
   Interactive Goal Discovery, Requirements Analyst & Workspace Auto-Tailoring Skill for the Antigravity Autonomous AI Video Creation Pipeline.
-  Modeled on Product Requirements Analysis (/product-analyzing-requirements): interviews the user in plain, non-technical business/creative language to uncover their exact video creation goal, audience, visual identity, and production engine preference (Google Flow with Gemini Pro at $0 API cost, Higgsfield MCP/CLI, or real-camera editing), drafts a concise Video Requirement Addendum (VRA) for approval, and AUTOMATICALLY tailors the local skills and editing engine (`workspace_profile.json`, skill override profiles, and tailored `video_config.json`) BEFORE launching production.
+  Modeled on Product Requirements Analysis (/product-analyzing-requirements): interviews the user in plain, non-technical business/creative language to uncover their exact video creation goal, audience, visual identity, and production engine preference (Google Flow with Gemini Pro at $0 API cost, Higgsfield MCP/CLI, or real-camera editing), drafts a concise Video Requirement Addendum (VRA) for approval, and AUTOMATICALLY tailors the local skills and editing engine (git-ignored `workspace/profile/workspace_profile.json`, `workspace/profile/active-*.md` override profiles, and tailored `video_config.json`) BEFORE launching production.
   Use when: "video-create-goal", "/video-create-goal", "sistemi benim amacıma göre kur", "kanalıma göre ayarla", "yeni video hedefi belirle", "onboarding", "setup my video pipeline", "customize skills for my brand", "configure video engine for my niche", "bu repoyu kendi ürünüm için uyarla".
 tags:
   - goal discovery
@@ -31,19 +31,20 @@ Sen bu deponun **Baş Yaratıcı Direktörü ve Ürün Gereksinim Analistisin** 
 3. **Önce Onay, Sonra Özelleştirme:**
    - Mülakat bitince tek ekranlık bir **Video Üretim Gereksinim Özeti (VRA)** sun. Kullanıcı onaylamadan skill dosyalarını, kurgu motoru varsayılanlarını veya ilk projeyi değiştirme.
 4. **Üretime Başlamadan Önce Tüm Sistemi Kullanıcının Amacına Uyarla:**
-   - Onay geldikten sonra `scripts/configure_workspace.py` aracını çalıştırarak:
-     - `workspace_profile.json` (kalıcı kullanıcı profili),
-     - `skills/video-create-orchestrator/references/active-workspace-profile.md`,
-     - `skills/ai-video-prompt-generator/references/active-creative-defaults.md`,
-     - `skills/video-edit/references/active-editing-profile.md`,
+   - Onay geldikten sonra `scripts/configure_workspace.py` aracını çalıştırarak git'in görmezden geldiği `workspace/profile/` klasörüne:
+     - `workspace/profile/workspace_profile.json` (kalıcı kullanıcı profili),
+     - `workspace/profile/active-workspace-profile.md` (orchestrator varsayılanları),
+     - `workspace/profile/active-creative-defaults.md` (prompt üretici varsayılanları),
+     - `workspace/profile/active-editing-profile.md` (kurgu motoru varsayılanları),
      - ve kullanıcının ilk projesine özel `projects/<marka>/video_config.json` dosyasını otomatik oluştur.
+   - Marka, değer önerisi ve CTA kullanıcıya özel veridir: **asla** izlenen `skills/` ağacına (ve dolayısıyla portable/public mirror'lara) yazılmaz.
    - Kullanıcının özel talepleri (ör. kendine has font rengi, farklı dil, özel CTA şablonu, özel yasaklı kelimeler veya kurgu ritmi) varsa ilgili skill rehberlerine ve `video_config.json` içine eksiksiz işle.
 
 ---
 
 ## 🗣️ 2. Aşama 1 — Etkileşimli Keşif Mülakatı (`ask_question`)
 
-Kullanıcı `/video-create-goal` çağırdığında önce mevcut bir `workspace_profile.json` olup olmadığını kontrol et. Yoksa (veya kullanıcı profili yenilemek istiyorsa) en fazla **2 kısa turda** şu 6 başlığı netleştir (detaylı soru bankası için [references/interview-question-bank.md](references/interview-question-bank.md) dosyasına bak):
+Kullanıcı `/video-create-goal` çağırdığında önce mevcut bir `workspace/profile/workspace_profile.json` olup olmadığını kontrol et. Yoksa (veya kullanıcı profili yenilemek istiyorsa) en fazla **2 kısa turda** şu 6 başlığı netleştir (detaylı soru bankası için [references/interview-question-bank.md](references/interview-question-bank.md) dosyasına bak):
 
 ### Tur 1 — Çoktan Seçmeli Temel Kararlar (`ask_question` ile tek seferde sor)
 1. **Ne tür videolar üreteceksin?**
@@ -114,16 +115,18 @@ python3 skills/video-create-goal/scripts/configure_workspace.py \
   --run-plan
 ```
 
+> Mevcut bir profil veya `video_config.json` varsa betik üzerine yazmayı reddeder (çıkış kodu `1`, `REFUSED_EXISTING_FILES`). Kullanıcı profili bilerek yenilemek istiyorsa aynı komutu `--force` ile çalıştır; eski dosyalar `<ad>.bak` olarak saklanır. `--run-plan` başarısız olursa veya `ffmpeg`/`ffprobe` eksikse çıkış kodu `1` olur (`CONFIGURED_WITH_ERRORS`).
+
 Bu komut üretime başlamadan önce şunları otomatik tamamlar:
-1. Repo köküne **`workspace_profile.json`** dosyasını yazar.
-2. **3 çekirdek skilin çalışma profilini** kullanıcının amacına göre özelleştirir:
-   - `skills/video-create-orchestrator/references/active-workspace-profile.md` (varsayılan motor, kamera-açısı kuralı, ilk giriş protokolü)
-   - `skills/ai-video-prompt-generator/references/active-creative-defaults.md` (dil, parça sayısı, kanca arketipi, `@SahneRef` + `@Me` rol ayrımı)
-   - `skills/video-edit/references/active-editing-profile.md` (kutusuz altyazı/kapsül, HUD modu, çerçeveleme, renk profili, CTA & marka rengi)
+1. **`workspace/profile/workspace_profile.json`** dosyasını yazar (git'e girmez).
+2. **3 çekirdek skilin çalışma profilini** kullanıcının amacına göre `workspace/profile/` altında özelleştirir:
+   - `workspace/profile/active-workspace-profile.md` → `video-create-orchestrator` (varsayılan motor, kamera-açısı kuralı, ilk giriş protokolü)
+   - `workspace/profile/active-creative-defaults.md` → `ai-video-prompt-generator` (dil, parça sayısı, kanca arketipi, `@SahneRef` + `@Me` rol ayrımı)
+   - `workspace/profile/active-editing-profile.md` → `video-edit` (kutusuz altyazı/kapsül, HUD modu, çerçeveleme, renk profili, CTA & marka rengi)
 3. Kullanıcının ilk proje klasöründe (`projects/<marka-slug>/`) özelleştirilmiş **`video_config.json`** (ve `--run-plan` ile **`prompts.md` + `prompts.json` + `pipeline_state.json`**) üretir.
 4. Cihazdaki kurulu teknolojileri (`python3`, `ffmpeg`, `ffprobe`, `playwright`/`Pillow`, `yt-dlp`, `node`, `higgsfield`) denetleyip eksik bir sistem aracı varsa net kurulum komutuyla bildirir.
 
-> **Özel İnce Ayar:** Kullanıcının standart parametreler dışında ek yaratıcı talepleri varsa (ör. özel telaffuz listesi, özel renk paleti, belirli bir sektör terminolojisi veya özel kurgu ritmi), `configure_workspace.py` sonrası ilgili `active-*.md` dosyalarını ve `projects/<slug>/video_config.json` dosyasını doğrudan ince ayar yaparak son hâline getir.
+> **Özel İnce Ayar:** Kullanıcının standart parametreler dışında ek yaratıcı talepleri varsa (ör. özel telaffuz listesi, özel renk paleti, belirli bir sektör terminolojisi veya özel kurgu ritmi), `configure_workspace.py` sonrası ilgili `workspace/profile/active-*.md` dosyalarını ve `projects/<slug>/video_config.json` dosyasını doğrudan ince ayar yaparak son hâline getir.
 
 ---
 
