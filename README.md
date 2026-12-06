@@ -156,7 +156,7 @@ antigravity-ai-video-create-project/
 ├── skills/                      # 7 otonom AI video üretim skilli (video-create-goal dahil)
 ├── video-edit/                  # Universal Viral Engine v6.4 (Python + FFmpeg + Whisper)
 │   ├── core/                    # Kurgu, VAD, Foley, Optik FX, Timeline motorları
-│   ├── static/sfx/              # 11 adet telifsiz Studio Foley ses efekti (.wav)
+│   ├── static/sfx/              # Kendi lisanslı SFX .wav dosyaların (git'e girmez, bkz. Lisans)
 │   └── tests/                   # 60+ otomatik birim & regresyon testi (pytest)
 ├── examples/sample-creator-reel/# Temiz örnek proje şablonu (video_config.json + script.txt)
 ├── docs/researches/             # Viral algoritma, Google Flow ve kurgu araştırma belgeleri
@@ -178,3 +178,5 @@ PYTHONPATH="video-edit:video-edit/core" video-edit/.venv/bin/pytest video-edit/t
 ## 📄 Lisans
 
 MIT Lisansı altında tamamen açık kaynaklıdır — detaylar için [LICENSE](LICENSE) dosyasına bakabilirsiniz. Katkıda bulunmak için [CONTRIBUTING.md](CONTRIBUTING.md) rehberini inceleyin.
+
+**Ses dosyaları:** Ham SFX ve müzik dosyaları bu repoda dağıtılmaz; stüdyo seslerinin lisansları onları yalnızca render edilmiş videolarda kullanmaya izin verir, ham dosyaların ayrıca dağıtılmasına izin vermez. `video-edit/static/sfx/` boşken motor bazı efektleri (whoosh, pop/click, glitch, chime) prosedürel olarak sentezler, diğerlerini atlar. Stüdyo sesi kullanmak istersen kendi lisanslı `.wav` dosyalarını şu adlarla bu klasöre koy: `whoosh_fast`, `whoosh_soft`, `whoosh_cinematic_short`, `tactile_pop`, `success_chime`, `sub_bass_50hz`, `glitch_zap`, `shutter_slr`, `cash_chime`, `coin_clink`, `paper_rustle`. `.gitignore` bu dosyaları repoya almaz.
