@@ -213,7 +213,7 @@ def test_scene_ref_anti_hallucination_mode_and_verify_part_gate(tmp_path):
     for part in manifest["parts"]:
         prompt = part["google_flow_prompt"]
         assert "@KARAKTER_VE_ODA_REFERANSI.png" in prompt
-        assert "VOICE CLONE ONLY" in prompt
+        assert "@Me" in prompt and "natural voice" in prompt
         assert "STRICTLY NO on-screen text" in prompt
 
     # Build a realistic synthetic studio photo with distinct dark-left / warm-right textured walls
@@ -253,6 +253,7 @@ def test_scene_ref_anti_hallucination_mode_and_verify_part_gate(tmp_path):
         ORCHESTRATE_PY, "verify-part",
         "--clip", str(match_mp4),
         "--ref", str(ref_path),
+        "--vision", "off",
         "--json",
     )
     assert code == 0, f"matching clip should pass: {stderr}\n{stdout}"
@@ -272,6 +273,7 @@ def test_scene_ref_anti_hallucination_mode_and_verify_part_gate(tmp_path):
         "--clip", str(zoom_mp4),
         "--ref", str(ref_path),
         "--camera-lock", "flexible",
+        "--vision", "off",
         "--json",
     )
     assert code == 0, f"same room with closer camera angle must pass in flexible mode: {stderr}\n{stdout}"
@@ -287,6 +289,7 @@ def test_scene_ref_anti_hallucination_mode_and_verify_part_gate(tmp_path):
         ORCHESTRATE_PY, "verify-part",
         "--clip", str(mirrored_mp4),
         "--ref", str(ref_path),
+        "--vision", "off",
         "--json",
     )
     assert code == 2, f"mirrored room must be blocked: code={code}\n{stdout}"
@@ -307,6 +310,7 @@ def test_scene_ref_anti_hallucination_mode_and_verify_part_gate(tmp_path):
         ORCHESTRATE_PY, "verify-part",
         "--clip", str(fake_studio_mp4),
         "--ref", str(ref_path),
+        "--vision", "off",
         "--json",
     )
     assert code == 2, f"hallucinated studio with same L/R polarity must be blocked: code={code}\n{stdout}"
@@ -328,6 +332,7 @@ def test_scene_ref_anti_hallucination_mode_and_verify_part_gate(tmp_path):
         ORCHESTRATE_PY, "verify-part",
         "--clip", str(drift_mp4),
         "--ref", str(ref_path),
+        "--vision", "off",
         "--json",
     )
     assert code == 2, f"drifted room must block Part N+1: code={code}\n{stdout}"
