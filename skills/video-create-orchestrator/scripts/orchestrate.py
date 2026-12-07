@@ -27,7 +27,7 @@ import urllib.request
 import urllib.error
 from pathlib import Path
 from datetime import datetime
-from typing import Optional
+from typing import Dict, List, Optional
 
 # Path references
 SCRIPT_DIR = Path(__file__).parent.resolve()
@@ -56,7 +56,6 @@ from self_learning import (
     trim_leading_dead_air,
     trim_leading_dead_air_audio,
 )
-import likeness_consent
 
 ORCHESTRATOR_ROOT = SCRIPT_DIR.parent
 SKILLS_ROOT = ORCHESTRATOR_ROOT.parent
@@ -547,42 +546,6 @@ def create_starter_video_config(
     return cfg_path
 
 
-def _consent_command(project_dir: Path) -> str:
-    return likeness_consent.consent_command_hint(rel_display(project_dir))
-
-
-def _likeness_gate(project_dir: Path, manifest: dict, scope: str, parts=None):
-    """SEC-8 likeness consent gate (mirrors the voice-clone consent in video-edit/tools/voiceover.py).
-
-    Returns None when the run sends no face / look / personal avatar to a third-party service, or when a
-    valid consent record covers `scope`. Otherwise returns a NEEDS_USER_INPUT payload. The agent shows the
-    consent sentence to the user and records consent only after the user explicitly agrees in chat."""
-    inputs = likeness_consent.likeness_inputs(manifest, parts)
-    if not inputs:
-        return None
-    consent = likeness_consent.check_consent(project_dir, scope)
-    if consent["valid"]:
-        return None
-    return {
-        "status": "NEEDS_USER_INPUT",
-        "missing_consent": "likeness_consent",
-        "consent_scope": scope,
-        "consent_status": consent["status"],
-        "consent_reason": consent["reason_tr"],
-        "consent_path": consent["path"],
-        "likeness_inputs": inputs,
-        "consent_sentence": likeness_consent.consent_sentence("self"),
-        "consent_command": _consent_command(project_dir),
-        "message": (
-            "Gerçek bir kişinin yüzü/görünümü (scene_ref, referans görsel, Flow ingredient veya @Me avatarı) üçüncü "
-            "taraf bir yapay zekâ hizmetine yüklenecek. Önce kullanıcıdan açık onay alın: onay cümlesini gösterin, "
-            "kullanıcı sohbette kabul ederse `consent_command` komutunu çalıştırın. Başka biri görünüyorsa "
-            "`--subject-type third_party --evidence <imzalı_onay> --expires YYYY-AA-GG`, kurgusal/AI karakter ise "
-            "`--subject-type synthetic` kullanın."
-        ),
-    }
-
-
 def audio_library_status(audio_root: Optional[Path] = None) -> dict:
     """Which pinned SFX/music files are missing on disk (Y12: they are fetched, not cloned).
 
@@ -701,6 +664,40 @@ def auto_refine_remedy_plan(
             plan[skip[0]].append(action)
             plan["messages"][action] = skip[1]
     return plan
+
+
+PROJECT_CONTEXT_FILES = ("series.md", "persona.md")
+PROJECT_CONTEXT_MAX_PARENT_LEVELS = 2
+
+
+def find_project_context(project_dir: Path, max_parent_levels: int = PROJECT_CONTEXT_MAX_PARENT_LEVELS) -> dict:
+    """Finds the series brief (`series.md`) and the presenter profile (`persona.md`) for a video project.
+
+    Looks in the project folder, then up to two parent folders (a series folder that holds one folder per
+    episode); the nearest file wins. Agents read both before `plan`, prompt writing and editing.
+    """
+    found: Dict[str, str] = {}
+    current = Path(project_dir).resolve()
+    for _ in range(max_parent_levels + 1):
+        for name in PROJECT_CONTEXT_FILES:
+            key = Path(name).stem
+            if key not in found and (current / name).is_file():
+                found[key] = rel_display(current / name)
+        if current.parent == current:
+            break
+        current = current.parent
+    return {Path(name).stem: found.get(Path(name).stem) for name in PROJECT_CONTEXT_FILES}
+
+
+def project_context_lines(context: dict) -> List[str]:
+    """Human-readable lines for `next` and `plan` (empty when the project has no context files)."""
+    files = [path for path in context.values() if path]
+    if not files:
+        return []
+    return [
+        f"• Proje Bağlamı         : {', '.join(files)}",
+        "  (plan, prompt ve kurgu öncesi bu dosyaları oku: seri amacı, bölüm akışı, sunucu kimliği ve görünümü)",
+    ]
 
 
 def audio_library_warning(status: dict) -> Optional[dict]:
@@ -923,31 +920,6 @@ def inspect_project_state(project_dir: Path, min_virality_score: int = 90) -> di
             "ask_user": f"Çektiğin tek parça kamera videosunu `{rel_display(project_dir / 'raw_talk.mp4')}` olarak proje klasörüne bırak (AI Flow üretimi gerekmez).",
         })
 
-    # 4. SEC-8: a real person's face / look / personal avatar goes to a third-party generator only with consent
-    likeness_inputs = [] if is_real_camera else likeness_consent.likeness_inputs(manifest)
-    likeness_state: dict = {"required": bool(likeness_inputs), "inputs": likeness_inputs}
-    likeness_blocks_generation = False
-    if likeness_inputs:
-        for scope in likeness_consent.SCOPES:
-            res = likeness_consent.check_consent(project_dir, scope)
-            likeness_state[scope] = {"status": res["status"], "valid": res["valid"], "path": res["path"]}
-        likeness_state["consent_command"] = _consent_command(project_dir)
-        if aroll_required and (missing_parts or rejected_names) and not likeness_state["generation"]["valid"]:
-            likeness_blocks_generation = True
-            missing_user_inputs.append({
-                "key": "likeness_consent",
-                "reason": (
-                    "Üretimde gerçek kişi yüzü/görünümü kullanılıyor "
-                    f"({', '.join(likeness_inputs[:4])}) ve geçerli onay kaydı yok "
-                    f"({likeness_state['generation']['status']})."
-                ),
-                "ask_user": (
-                    "Referans görsellerdeki kişi sen misin ve yüzünün/görünümünün Google Flow / Higgsfield / Gemini'ye "
-                    "yüklenmesine onay veriyor musun? Başka biri ise imzalı onay belgesi ve geçerlilik tarihi gerekir; "
-                    "kurgusal/AI karakter ise bunu belirt."
-                ),
-            })
-
     # Recommended editing engine
     recommended_engine = manifest.get("editing", {}).get("recommended_engine") or edit_profile.get("engine", "viral_engine")
     if comp_dir is not None and recommended_engine == "viral_engine":
@@ -986,10 +958,6 @@ def inspect_project_state(project_dir: Path, min_virality_score: int = 90) -> di
             f"python3 skills/video-create-orchestrator/scripts/orchestrate.py next "
             f"--dir {rel_display(project_dir)}"
         )
-    elif likeness_blocks_generation:
-        stage = "NEEDS_USER_INPUT"
-        agent_action = "ask_user_for_likeness_consent"
-        next_command = _consent_command(project_dir)
     elif rejected_names:
         # A rejected part must be regenerated in Flow and ingested again (ingest refills the rejected slot).
         stage = "READY_TO_GENERATE"
@@ -1145,8 +1113,8 @@ def inspect_project_state(project_dir: Path, min_virality_score: int = 90) -> di
         "virality_score": audit_score,
         "min_virality_score": min_virality_score,
         "missing_user_inputs": missing_user_inputs,
-        "likeness_consent": likeness_state,
         "audio_library": audio_library,
+        "project_context": find_project_context(project_dir),
         "warnings": warnings,
     }
 
@@ -1180,6 +1148,8 @@ def cmd_next(args):
     if state["virality_score"] is not None:
         gate = "✅ GEÇTİ" if state["virality_score"] >= state["min_virality_score"] else "⚠️ İYİLEŞTİRME GEREKLİ"
         print(f"• Virallik Skoru        : {state['virality_score']}/100 ({gate})")
+    for line in project_context_lines(state.get("project_context") or {}):
+        print(line)
 
     if state["missing_user_inputs"]:
         print("\n🙋 KULLANICIDAN İSTENMESİ GEREKEN EKSİK GİRDİLER:")
@@ -1517,14 +1487,11 @@ def cmd_plan(args):
             f"⚠️ [LINT] Part {', '.join(map(str, lint_bad))} Flow promptu guardrail lint'inden geçmiyor; "
             f"`orchestrate.py lint --dir {rel_display(target_dir)}` ile inceleyin (generate bu durumda iş paketi hazırlamaz)."
         )
-    likeness = state.get("likeness_consent") or {}
-    if likeness.get("required") and not (likeness.get("generation") or {}).get("valid"):
-        print(
-            "\n⚠️ Kişilik hakkı onayı (SEC-8): plan gerçek kişi yüzü/görünümü kullanıyor "
-            f"({', '.join(likeness['inputs'][:4])})."
-        )
-        print("   Üretimden önce kullanıcıya şu onay cümlesini gösterin; yalnızca kullanıcı açıkça kabul ederse kaydedin:")
-        print(f"   \"{likeness_consent.consent_sentence('self')}\"")
+    context_lines = project_context_lines(state.get("project_context") or {})
+    if context_lines:
+        print()
+        for line in context_lines:
+            print(line)
     print(f"\n👉 Sonraki Otonom Adım ({state['agent_action']}):")
     print(f"   {state['next_command']}")
     return 0
@@ -1652,23 +1619,6 @@ def cmd_generate(args):
             print("⚠️ Referans görsel eksik (kullanıcıdan istenmeli):")
             for r in payload["missing_reference_images"]:
                 print(f"   - {r}")
-        return 2
-
-    # SEC-8: no face / look / personal avatar leaves the machine without a recorded likeness consent.
-    # Applies to the Flow job packet and to Higgsfield dry-runs alike (both upload the references).
-    likeness_gate = _likeness_gate(target_dir, manifest, "generation", pending_parts)
-    if likeness_gate:
-        likeness_gate["provider"] = provider
-        inspect_project_state(target_dir)
-        if args.json:
-            print(json.dumps(likeness_gate, indent=2, ensure_ascii=False))
-        else:
-            print("⚠️ Kişilik hakkı onayı eksik (SEC-8) — üretim durduruldu:")
-            print(f"   • Durum              : {likeness_gate['consent_status']} — {likeness_gate['consent_reason']}")
-            print(f"   • Kimlik girdileri   : {', '.join(likeness_gate['likeness_inputs'])}")
-            print(f"   • Onay cümlesi       : \"{likeness_gate['consent_sentence']}\"")
-            print("   Kullanıcı sohbette açıkça kabul ederse kaydet:")
-            print(f"   {likeness_gate['consent_command']}")
         return 2
 
     if provider == "google_flow_browser":
@@ -2311,38 +2261,7 @@ def cmd_verify_part(args):
         print(f"❌ Referans fotoğraf bulunamadı: {ref_path}")
         return 1
 
-    # SEC-8: Gemini Vision uploads the reference photo and clip frames (a person's face) to Google.
-    # `--vision on` without a likeness consent stops here; `auto` falls back to the local OpenCV checks.
     vision_mode = getattr(args, "vision", "auto") or "auto"
-    consent_dir = resolve_target_dir(Path(args.dir).expanduser()) if getattr(args, "dir", None) else clip_path.parent
-    vision_consent = None
-    if vision_mode in ("auto", "on"):
-        vision_consent = likeness_consent.check_consent(consent_dir, "vision_verify")
-        if not vision_consent["valid"] and vision_mode == "on":
-            payload = {
-                "status": "NEEDS_USER_INPUT",
-                "clip": str(clip_path),
-                "reference": str(ref_path),
-                "passed": False,
-                "block_next_part": True,
-                "missing_consent": "likeness_consent",
-                "consent_scope": "vision_verify",
-                "consent_status": vision_consent["status"],
-                "consent_reason": vision_consent["reason_tr"],
-                "consent_sentence": likeness_consent.consent_sentence("self"),
-                "consent_command": _consent_command(consent_dir),
-                "message": (
-                    "`--vision on` referans fotoğrafı ve klip karelerini Gemini'ye yükler; önce kişilik hakkı onayı gerekir. "
-                    "Onay yoksa `--vision off` ile yalnızca yerel OpenCV denetimi çalışır."
-                ),
-            }
-            if getattr(args, "json", False):
-                print(json.dumps(payload, indent=2, ensure_ascii=False))
-            else:
-                print(f"⚠️ {payload['message']}")
-                print(f"   • Durum: {payload['consent_status']} — {payload['consent_reason']}")
-                print(f"   • Kullanıcı açıkça kabul ederse: {payload['consent_command']}")
-            return 2
 
     info = probe_file(clip_path)
     if not info:
@@ -2530,17 +2449,9 @@ def cmd_verify_part(args):
     min_char_score = float(getattr(args, "min_character", 70.0) or 70.0)
     gemini_vision = {"enabled": False, "status": "DISABLED"}
     if vision_mode in ("auto", "on"):
-        if vision_consent is not None and not vision_consent["valid"]:
-            gemini_vision = {
-                "enabled": False,
-                "status": "SKIPPED_NO_LIKENESS_CONSENT",
-                "consent_status": vision_consent["status"],
-                "reason_tr": "Kişilik hakkı onayı yok; Gemini'ye görüntü yüklenmedi, yalnızca yerel OpenCV denetimi çalıştı.",
-            }
-        else:
-            gemini_vision = _run_gemini_vision_hallucination_audit(
-                ref_bgr, frames, camera_lock=camera_lock, model=vision_model
-            )
+        gemini_vision = _run_gemini_vision_hallucination_audit(
+            ref_bgr, frames, camera_lock=camera_lock, model=vision_model
+        )
 
     fidelity_score = bg_fidelity_score
     if gemini_vision.get("status") == "ANALYZED":
@@ -2706,11 +2617,6 @@ def cmd_verify_part(args):
         "bg_fidelity_score": bg_fidelity_score,
         "min_fidelity": effective_pass_floor,
         "gemini_vision_audit": gemini_vision,
-        "likeness_consent": {
-            "scope": "vision_verify",
-            "status": vision_consent["status"] if vision_consent else "NOT_REQUIRED_VISION_OFF",
-            "path": vision_consent["path"] if vision_consent else None,
-        },
         "metrics": {
             "bg_lab_corr": avg_bg_lab,
             "bg_delta_e": avg_bg_delta_e,
@@ -4040,109 +3946,6 @@ def cmd_analyze(args):
     return code
 
 
-def _public_consent_result(res: dict) -> dict:
-    return {k: v for k, v in res.items() if k != "record"}
-
-
-def cmd_consent(args):
-    """SEC-8: records, shows or revokes the likeness consent of a project or brand folder.
-
-    Without --confirm it only prints the consent sentence (exit 2). The agent passes --confirm only after
-    the user has explicitly accepted that sentence in the chat."""
-    target_dir = resolve_target_dir(args.dir)
-    scopes = sorted(set(args.scope or likeness_consent.SCOPES))
-    as_json = getattr(args, "json", False)
-
-    def emit(payload: dict, lines) -> None:
-        if as_json:
-            print(json.dumps(payload, indent=2, ensure_ascii=False))
-        else:
-            for line in lines:
-                print(line)
-
-    if args.status:
-        manifest = load_json_safe(target_dir / "prompts.json")
-        checks = {s: _public_consent_result(likeness_consent.check_consent(target_dir, s)) for s in scopes}
-        all_valid = all(c["valid"] for c in checks.values())
-        payload = {
-            "status": "VALID" if all_valid else "NEEDS_USER_INPUT",
-            "project_dir": rel_display(target_dir),
-            "likeness_inputs": likeness_consent.likeness_inputs(manifest) if manifest else [],
-            "scopes": checks,
-        }
-        if not all_valid:
-            payload["consent_command"] = _consent_command(target_dir)
-        lines = [f"🪪 Kişilik hakkı onayı (SEC-8): {payload['project_dir']}"]
-        lines += [f"   • {s:<14}: {c['status']} — {c['reason_tr']}" for s, c in checks.items()]
-        if payload["likeness_inputs"]:
-            lines.append(f"   • Kimlik girdileri: {', '.join(payload['likeness_inputs'])}")
-        emit(payload, lines)
-        return 0 if all_valid else 2
-
-    if args.revoke:
-        try:
-            res = likeness_consent.revoke_consent(target_dir, reason=args.note)
-        except ValueError as exc:
-            print(f"❌ {exc}")
-            return 1
-        record_run_event("likeness_consent_revoked", project_dir=target_dir, payload={"path": res["path"]})
-        emit({"status": "REVOKED", "path": res["path"], "revoked_at": res["record"]["revoked_at"]},
-             [f"🛑 Onay geri çekildi: {res['path']}"])
-        return 0
-
-    if not (args.subject or "").strip():
-        print("❌ --subject gerekli (görünen kişinin adı ya da kurgusal karakterin adı).")
-        return 2
-    sentence = likeness_consent.consent_sentence(args.subject_type, args.subject)
-    if not args.confirm:
-        payload = {
-            "status": "NEEDS_USER_CONFIRMATION",
-            "subject": args.subject,
-            "subject_type": args.subject_type,
-            "scopes": scopes,
-            "consent_sentence": sentence,
-            "message": "Bu cümleyi kullanıcıya gösterin; yalnızca kullanıcı sohbette açıkça kabul ederse --confirm ile tekrar çalıştırın.",
-        }
-        emit(payload, [
-            "🪪 Onay cümlesi (kullanıcı açıkça kabul etmeden kayıt yapılmaz):",
-            f"   \"{sentence}\"",
-            f"   Kapsam: {', '.join(scopes)}",
-            "   Kullanıcı kabul ederse aynı komutu --confirm ile tekrar çalıştırın.",
-        ])
-        return 2
-    if not target_dir.is_dir():
-        print(f"❌ Klasör bulunamadı: {target_dir}")
-        return 1
-    try:
-        res = likeness_consent.record_consent(
-            target_dir,
-            subject=args.subject,
-            subject_type=args.subject_type,
-            scopes=scopes,
-            evidence=args.evidence or "",
-            expires=args.expires or "",
-            confirm=True,
-            note=args.note or "",
-        )
-    except ValueError as exc:
-        print(f"❌ {exc}")
-        return 1
-    rec = res["record"]
-    # Telemetry keeps the audit trail without the person's name.
-    record_run_event(
-        "likeness_consent_recorded",
-        project_dir=target_dir,
-        payload={"subject_type": rec["subject_type"], "scopes": rec["scopes"], "expires_at": rec["expires_at"],
-                 "has_evidence": bool(rec["evidence"])},
-    )
-    emit({"status": "RECORDED", "path": res["path"], "record": rec}, [
-        f"✅ Kişilik hakkı onayı kaydedildi: {res['path']}",
-        f"   • Kapsam: {', '.join(rec['scopes'])} | Tür: {rec['subject_type']} | Bitiş: {rec['expires_at'] or 'yok'}",
-        "   • Geri çekmek için: orchestrate.py consent --dir <klasör> --revoke",
-    ])
-    return 0
-
-
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=f"Video Create Master Orchestrator v{ORCHESTRATOR_VERSION} (Autonomous Multi-Part AI Video Pipeline)",
@@ -4253,35 +4056,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_vpart.add_argument("--vision-model", default="gemini-3.8-flash", help="Karşılaştırma yapacak Gemini modeli (varsayılan: gemini-3.8-flash)")
     p_vpart.add_argument("--min-character", type=float, default=70.0, help="Gemini Vision minimum karakter/yüz eşleşme skoru (varsayılan: 70.0)")
     p_vpart.add_argument("--source-mode", choices=["auto", "ai_clips", "real_camera"], default="auto", help="Klip kaynağı (real_camera uzun çekimlerde 8-10s Omni üst sınırını esnetir)")
-    p_vpart.add_argument("--dir", default=None, help="Kişilik hakkı onayının aranacağı proje klasörü (varsayılan: klibin klasörü)")
     p_vpart.add_argument("--json", action="store_true", help="JSON çıktısı")
     p_vpart.set_defaults(func=cmd_verify_part)
-
-    # 2e. consent (SEC-8 likeness consent gate)
-    p_consent = subparsers.add_parser(
-        "consent",
-        help="Gerçek kişi yüzü/görünümü için onay kaydı: göster (--status), kaydet (--confirm) veya geri çek (--revoke)",
-        description=(
-            "SEC-8: scene_ref, referans görsel, Flow ingredient veya @Me avatarı üçüncü taraf yapay zekâ hizmetine "
-            "yüklenmeden önce onay kaydı gerekir. --confirm yalnızca kullanıcı onay cümlesini sohbette açıkça "
-            "kabul ettikten sonra verilir. Kayıt <klasör>/consent/likeness.json dosyasına yazılır; proje klasöründen "
-            "iki üst klasöre kadar aranır (örn. projects/<marka>/ tüm videoları kapsar)."
-        ),
-    )
-    p_consent.add_argument("--dir", required=True, help="Proje veya marka klasörü")
-    p_consent.add_argument("--subject", default="", help="Görünen kişinin adı (synthetic için karakter adı)")
-    p_consent.add_argument("--subject-type", choices=list(likeness_consent.SUBJECT_TYPES), default="self",
-                           help="self: kişi sizsiniz; third_party: başka biri (--evidence ve --expires zorunlu); synthetic: gerçek kişi değil")
-    p_consent.add_argument("--scope", action="append", choices=list(likeness_consent.SCOPES), default=None,
-                           help="Onay kapsamı (birden fazla verilebilir; varsayılan: generation + vision_verify)")
-    p_consent.add_argument("--evidence", default="", help="İmzalı onay belgesi / onay kaydı dosyası (SHA-256 ile kayda geçer)")
-    p_consent.add_argument("--expires", default="", help="Onayın bitiş tarihi (YYYY-MM-DD)")
-    p_consent.add_argument("--note", default="", help="Serbest not (--revoke ile: geri çekme nedeni)")
-    p_consent.add_argument("--confirm", action="store_true", help="Kullanıcı onay cümlesini sohbette açıkça kabul etti")
-    p_consent.add_argument("--status", action="store_true", help="Onay durumunu göster (geçerliyse çıkış kodu 0, değilse 2)")
-    p_consent.add_argument("--revoke", action="store_true", help="Mevcut onayı geri çek")
-    p_consent.add_argument("--json", action="store_true", help="JSON çıktısı")
-    p_consent.set_defaults(func=cmd_consent)
 
     # 3. check-raw
     p_check = subparsers.add_parser(

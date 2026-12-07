@@ -4,10 +4,10 @@ version: 4.4.0
 description: |
   Full-Autonomous Smart Master Orchestrator for end-to-end AI marketing and creator video production (v4.4 + Skip-Rate <%35 & 3-Layer Sound Director).
   Follows the "Ask Only What's Missing, Own Everything Else" protocol: autonomously orchestrates reference video deconstruction (/video-analyze), multi-part 8-10s prompt + prompts.json + video_config.json compilation (/ai-video-prompt-generator), Stage 2 AI video generation via Antigravity Browser Agent on Google Flow (Omni 1.2 Flash / Veo 3.1 - Lite, zero Veo API bill) OR Higgsfield CLI, automatic clip ingestion (ingest), Multi-Format Post-Production Routing (`talking_head_hud`, `talking_head_pip`, `faceless_motion`, `hybrid_talking_head_motion`, `threejs_diorama` across Universal Viral Engine & HyperFrames WebGL2/Paper-Cut), mandatory >= 90/100 virality & De-AI auditing (/video-virality-predictor), and Closed-Loop Self-Learning (`guardrails.json`, `runs.jsonl` telemetry, `learn`/`lint`/`repair-prompt`, post-publish `log-metrics` + Bayesian `calibrate`).
-  Pauses to ask the user ONLY for genuinely missing inputs (ambiguous brief, required local media/screen recording, one-time Google Flow login/CAPTCHA in the browser pane, credit-spend confirmation before generation, or likeness consent before a real person's face/look is uploaded).
+  Pauses to ask the user ONLY for genuinely missing inputs (ambiguous brief, required local media/screen recording, one-time Google Flow login/CAPTCHA in the browser pane, or credit-spend confirmation before generation).
   Use when: "create marketing video", "video production workflow", "orchestrate video creation", "yeni video yapalım", "otomatik reels üret", "videoları birleştir", "google flow ile video üret", "gemini omni video kurgusu", "viral video pipeline", "universal video orchestrator", "video pipeline", "otomatik video üretimi", "rakip reels uyarla", "faceless motion", "hibrit kurgu", "3d diorama", "self learning", "kalibrasyon", "performans kaydet".
   Directs subskills: /video-analyze, /video-edit-type-decide, /video-script-architect, /ai-video-prompt-generator, /video-edit, /hyperframes, /video-de-ai, and /video-virality-predictor.
-argument-hint: "[status | next | analyze | plan | generate | ingest | verify-part | consent | check-raw | assemble | audit | run | learn | lint | repair-prompt | log-metrics | calibrate | telemetry] [--dir <path>] [--edit-style auto|talking_head_hud|talking_head_pip|faceless_motion|hybrid_talking_head_motion|threejs_diorama]"
+argument-hint: "[status | next | analyze | plan | generate | ingest | verify-part | check-raw | assemble | audit | run | learn | lint | repair-prompt | log-metrics | calibrate | telemetry] [--dir <path>] [--edit-style auto|talking_head_hud|talking_head_pip|faceless_motion|hybrid_talking_head_motion|threejs_diorama]"
 allowed-tools: Bash, view_file, write_to_file
 ---
 
@@ -23,6 +23,8 @@ Bu skill; referans viral videonun analizinden, format kararına (`/video-edit-ty
 
 Ajan yeni bir video isteği aldığında veya yarım kalan bir projeyi devraldığında **önce `orchestrate.py next --dir <proje> --json` çalıştırır** ve duruma göre hareket eder.
 
+**Proje bağlamı (`series.md` / `persona.md`):** `next --json` çıktısındaki `project_context`, proje klasöründe veya iki üst klasöre kadar bulunan seri brifini (`series.md`) ve sunucu profilini (`persona.md`) verir (en yakın dosya geçerlidir; bir seri klasörü altında her bölüm ayrı klasördedir). Bulunduysa ajan `plan`, prompt, senaryo ve kurgu kararlarından önce ikisini de okur ve alt skillere (`/video-script-architect`, `/ai-video-prompt-generator`, `/video-edit`) aktarır: seri amacı, bölüm akışı ve kanıt kuralları `series.md`'den; sunucunun kimliği, konuşma tonu, görünüm çapası ve Flow referans görselleri (`assets/persona/@*.png`) `persona.md`'den gelir. Dosyalarda olmayan bir bilgiyi uydurmaz; görünümü değiştirmez. Seri klasöründeki kurgu hafızası (`edit/project.md`) bu dosyalarla karışmasın diye seri brifinin adı `series.md`'dir.
+
 ### Ajanın Kendi Başına Otonom Karar Vereceği Şeyler (Kullanıcıya Sorma!)
 - Kanca arketipi (`contrarian`, `numerical_outcome`, `curiosity_gap`, `pov_realism`), retorik pivot sorusu ve sonsuz döngü köprüsü.
 - Parça sayısı (blueprint varsa süresinden otomatik **1–12 parça**, yoksa 2 parça × 8–10s), 150 WPM kelime kalibrasyonu (16–20 kelime/parça, üst sınır 21) ve fonetik telaffuz çapaları.
@@ -32,14 +34,11 @@ Ajan yeni bir video isteği aldığında veya yarım kalan bir projeyi devraldı
 - İndirilen ham kliplerin `part1.mp4`, `part2.mp4` şeklinde içe alınması (`ingest`), `check-raw`, `assemble`, `De-AI` sterilizasyonu ve `audit` ($\ge 90/100$) döngüsü.
 - Skor `< 90` çıkarsa `--tighten-gaps`, altyazı/kanca iyileştirmesi veya kesim ayarıyla **en fazla 2 otonom iyileştirme turu**.
 
-### Kullanıcıdan İstenecek Yalnızca 5 Meşru Durum (Zorunlu İnsan Kapıları)
+### Kullanıcıdan İstenecek Yalnızca 4 Meşru Durum (Zorunlu İnsan Kapıları)
 1. **Eksik Brief / Belirsiz Hedef:** Hangi ürün/konu için video yapılacağı ve temel değer önerisi hiç belirtilmemişse (veya referans video/URL yoksa) tek seferde net ve kısa sorularla iste.
 2. **Eksik Gerçek Varlık (Asset):** Kullanıcı `pip_facecam` / `split_vertical` istediyse ve `screen_record.mp4` yoksa; ya da özel marka logosu (`icon.png`) / kişisel referans fotoğraf (`reference_images`) klasörde bulunamadıysa kullanıcıdan sağlamasını iste (bulunamazsa alternatif öner).
 3. **Google Flow Oturum / CAPTCHA Devralması:** Antigravity Tarayıcı Ajanı `https://flow.google.com` açtığında `accounts.google.com` girişi veya reCAPTCHA çıkarsa **asla aşmaya çalışma**; hemen dur, kullanıcıdan açık tarayıcı panelinde girişi/doğrulamayı tamamlamasını iste ve onay gelince **aynı açık sekmeden (`send_message`)** devam et.
 4. **Kredi Harcama Onayı:** Aşama 2 video üretimine geçmeden önce `prompts.json` özetini, kullanılacak motoru (`Omni 1.2 Flash` / `Veo 3.1 - Lite` / Higgsfield CLI maliyet tahmini) ve parça sayısını 3 satırda özetleyip tek tık onay al (kullanıcı baştan *"sormadan üret"* demediyse).
-5. **Kişilik Hakkı (Yüz/Görünüm) Onayı — SEC-8:** Plan `scene_ref`, `reference_images`, Flow ingredient veya `@Me` avatarı kullanıyorsa `next` aşamayı `NEEDS_USER_INPUT` / `ask_user_for_likeness_consent` olarak döndürür; `generate` ve `verify-part --vision on` onay kaydı olmadan `exit 2` ile durur (`--vision auto` Gemini'ye hiçbir kare yüklemeden yalnızca yerel OpenCV denetimi yapar). Ses klonundaki onay deseninin aynısıdır:
-   - Kullanıcıya `consent` komutunun yazdırdığı onay cümlesini göster ve kimin göründüğünü sor (kendisi → `self`; başka biri → `third_party` + imzalı onay belgesi `--evidence` + bitiş tarihi `--expires`; gerçek kişi değil → `synthetic`).
-   - **`--confirm` bayrağını yalnızca kullanıcı sohbette açıkça kabul ettikten sonra ver; onayı asla varsayma veya kendin üretme.** Kayıt git dışı `<proje veya marka>/consent/likeness.json` dosyasına yazılır, iki üst klasöre kadar geçerlidir ve `consent --revoke` ile geri çekilir.
 
 ---
 
@@ -48,7 +47,7 @@ Ajan yeni bir video isteği aldığında veya yarım kalan bir projeyi devraldı
 ```mermaid
 flowchart TD
     S0["Aşama 0: Analiz (/video-analyze)<br/>• Yerel MP4, klasör (--batch) veya URL (--url / yt-dlp)<br/>• blueprint.json + META_SYNTHESIS.md"] --> S1["Aşama 1: Planlama & Manifest (orchestrate.py plan)<br/>• prompts.md + makine-okunabilir prompts.json<br/>• Sıfır hardcode video_config.json + pipeline_state.json<br/>• Blueprint ritim/süre mirası (--blueprint)"]
-    S1 --> G1{"İnsan Kapısı 1<br/>(Kredi / Plan Onayı +<br/>Kişilik Hakkı Onayı)"}
+    S1 --> G1{"İnsan Kapısı 1<br/>(Kredi / Plan Onayı)"}
     G1 -->|"Onay"| S2["Aşama 2: AI Video Üretimi (orchestrate.py generate)<br/>• Varsayılan: Google Flow (Antigravity Browser Agent)<br/>  Omni 1.2 Flash | 9:16 | x1 | + MeAvatar / Upload<br/>  (Login/CAPTCHA gerekirse canlı panelde kullanıcı devralır)<br/>• Yedek Tam Otonom: Higgsfield CLI (--dry-run cost -> --execute)"]
     S2 --> S3["Aşama 3: Otomatik İçe Alma & Doğrulama<br/>• orchestrate.py ingest (--from browser_downloads)<br/>• part1.mp4, part2.mp4 otomatik eşleme + check-raw (ffprobe)"]
     S3 --> S4["Aşama 4: Çift Motorlu Kurgu (orchestrate.py assemble)<br/>• Hat 1 (Talking-Head / UGC): UniversalViralEngine (/video-edit)<br/>  Whisper + Bağlamsal Geçiş + -50ms Foley + EBU R128 + De-AI<br/>• Hat 2 (UI Demo / Motion Remake): HyperFrames (/hyperframes)<br/>  veya React/Expo bileşenleri için Remotion"]
@@ -119,10 +118,6 @@ python3 skills/video-create-orchestrator/scripts/orchestrate.py plan \
   --blueprint blueprints/ref/blueprint.json \
   --provider google_flow_browser --flow-model "Omni 1.2 Flash" --flow-ingredient "Me" --scene-ref "@SAHNE_REF"
 
-# 2b. Kişilik hakkı onayı (SEC-8): önce cümleyi göster, kullanıcı açıkça kabul ederse --confirm ile kaydet
-python3 skills/video-create-orchestrator/scripts/orchestrate.py consent --dir projects/masrafo --subject "Ad Soyad" --subject-type self
-python3 skills/video-create-orchestrator/scripts/orchestrate.py consent --dir projects/masrafo --subject "Ad Soyad" --subject-type self --confirm
-python3 skills/video-create-orchestrator/scripts/orchestrate.py consent --dir projects/masrafo/masrafo_video-1 --status
 
 # 3a. Aşama 2 — Google Flow Browser Agent iş paketi üret
 python3 skills/video-create-orchestrator/scripts/orchestrate.py generate --dir projects/masrafo/masrafo_video-1 --provider google_flow_browser

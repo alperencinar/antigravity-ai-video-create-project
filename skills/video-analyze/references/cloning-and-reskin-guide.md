@@ -35,8 +35,8 @@ the virality audit (`orchestrate.py audit`) checks the result.
   (`frames/shot_01.jpg`) only to understand camera distance and movement, never as an image input for a
   real person's face.
 * **Part 2+ (Veo / Omni):** Keep continuity with your Part 1 and reveal your product or value proposition.
-* If your own face or someone else's appears through `scene_ref`, reference images or `@Me`, record the
-  likeness consent first (`orchestrate.py consent`, SEC-8).
+* Use only faces you may use (your own, or with the person's permission) for `scene_ref`, reference
+  images or `@Me`.
 
 ### Step 4: Plan and Assemble Through the Orchestrator
 ```bash
@@ -53,5 +53,5 @@ available for manual editing).
 ## ✅ Checklist Before Production
 - [ ] The script is original; no sentence comes from the reference video.
 - [ ] No footage, music or voice from the reference is used.
-- [ ] Any real person shown has a likeness consent record (`orchestrate.py consent --status`).
+- [ ] Any real person shown agreed to appear (your own face, or with permission).
 - [ ] The reference was obtained lawfully (own video, licensed, or downloaded with `--rights-confirmed`).

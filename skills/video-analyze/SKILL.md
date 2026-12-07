@@ -29,7 +29,7 @@ user-invocable: true
 * **What the blueprint stores by default (`content_policy.mode = "structure_only"`):** speech metrics (total words, WPM, onset/offset, words per shot, CTA share) and a hook excerpt of at most 8 words for archetype analysis. The full transcript and per-shot dialogue are **not** written to disk.
 * **`--keep-transcript`:** stores the full transcript and per-shot dialogue. Use it only for videos you own or have licensed; the blueprint records that basis in `content_policy`.
 * **Downloading from a URL** (`orchestrate.py analyze --url`) requires `--rights-confirmed`: the user must state that they own the video or have permission to download it. The source URL and that confirmation are recorded in `content_policy`. Without it the command stops with exit code 2.
-* Real people's faces and voices in **your own** production are covered by the likeness consent gate (`orchestrate.py consent`, SEC-8) and the voice-clone consent in `video-edit/tools/voiceover.py`.
+* Cloning a real person's voice needs the voice-clone consent in `video-edit/tools/voiceover.py`; use only faces you may use (your own, or with permission).
 
 ---
 

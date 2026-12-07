@@ -26,7 +26,6 @@ Eğer `prompts.json` içinde yerel referans görseller (`reference_images`) tan�
    - Alt ajan anında `NEEDS_LOGIN` veya `NEEDS_CAPTCHA` ile durur.
    - Orkestratör kullanıcıya açık tarayıcı panelinde girişi/doğrulamayı tamamlamasını söyler.
    - Kullanıcı *"hazır / giriş yaptım"* dediğinde **yeni alt ajan açılmaz**; mevcut `conversationId` üzerine `send_message` gönderilerek aynı oturum sekmesinden devam edilir.
-3. **Kişilik Hakkı (Yüz/Görünüm) Onayı — SEC-8:** `@<SahneRef>`, referans fotoğraf veya `@Me` avatarı Flow'a yüklenmeden önce geçerli bir onay kaydı olmalıdır (`orchestrate.py consent --status` → `VALID`). `generate` onay yoksa iş paketi üretmez (`exit 2`). Onay cümlesini kullanıcıya göster; `--confirm` yalnızca kullanıcı sohbette açıkça kabul ettikten sonra verilir. Görünen kişi başkasıysa imzalı onay belgesi (`--evidence`) ve bitiş tarihi (`--expires`) zorunludur.
 
 ---
 
