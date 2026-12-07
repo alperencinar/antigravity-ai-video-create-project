@@ -1411,6 +1411,10 @@ def cmd_plan(args):
         cmd.extend(["--custom-p3", args.custom_p3])
     if getattr(args, "custom_p4", None):
         cmd.extend(["--custom-p4", args.custom_p4])
+    custom_parts_json = getattr(args, "custom_parts_json", None)
+    if custom_parts_json:
+        cp_path = Path(custom_parts_json)
+        cmd.extend(["--custom-parts-json", str(cp_path.resolve()) if cp_path.exists() else custom_parts_json])
     if not getattr(args, "motion_track", True):
         cmd.append("--no-motion-track")
     if getattr(args, "loop_archetype", None):
@@ -3998,6 +4002,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_plan.add_argument("--custom-p2", default="", help="Özel Part 2 metni")
     p_plan.add_argument("--custom-p3", default="", help="Özel Part 3 metni")
     p_plan.add_argument("--custom-p4", default="", help="Özel Part 4 metni")
+    p_plan.add_argument("--custom-parts-json", default="", help="Parça 1..12 özel metinleri: JSON dosya yolu veya satır içi JSON (liste ya da {\"5\": \"...\"} sözlüğü); --custom-pN'den önceliklidir")
     p_plan.add_argument("--motion-track", dest="motion_track", action="store_true", default=True, help="Dinamik gimbal kamera hareket takibi (varsayılan: True)")
     p_plan.add_argument("--no-motion-track", dest="motion_track", action="store_false", help="Kamera takibini devre dışı bırak")
     p_plan.add_argument("--loop-archetype", default="syntactic_question", choices=["syntactic_question", "dilemma_choice", "conjunction_bridge"], help="Sonsuz döngü köprü tipi")
